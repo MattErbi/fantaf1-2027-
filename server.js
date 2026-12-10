@@ -225,6 +225,10 @@ if (require.main === module) {
         const snap = await f1.snapshot(store.get(), race.session_key, race.date_end);
         const tr = await f1.track(race.session_key);
         console.log(`[selftest] ${race.country_name} ${race.year}: ${snap.cars.length} auto, giro ${snap.lap}, leader ${snap.cars[0] && snap.cars[0].code}, tracciato ${tr.points.length} punti, mescola leader ${snap.cars[0] && snap.cars[0].compound}`);
+        const lv = await live(race.session_key, race.date_end);
+        const fr = await f1.frames(race.session_key, new Date(Date.parse(race.date_start) + 20 * 60e3).toISOString());
+        const me = lv.cars.find(c => c.code === 'LAW') || lv.cars[0];
+        console.log(`[selftest] fanta ${lv.fanta ? lv.fanta.day.filter(r => r.score != null).map(r => r.name + ' ' + r.score).join(', ') : 'assente'} · qualifica ${lv.fanta && lv.fanta.detail ? Object.values(lv.fanta.detail).filter(d => d.q).length : 0} piloti · ${me.code}: ${me.stops} soste, strategia ${me.plan}, passo ${me.pace && me.pace.toFixed(3)}, stint ${me.stints.map(s => s.c).join('>')} · fotogrammi ${Object.keys(fr.frames).length} auto · bandiera ${lv.flag}`);
       } catch (e) { console.log('[selftest] errore', e.message); }
     })();
   }));
