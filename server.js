@@ -17,9 +17,18 @@ const send = (res, code, obj, extra = {}) => { const b = JSON.stringify(obj); re
 const bad = (res, code, msg) => send(res, code, { error: msg });
 const readBody = req => new Promise((ok, ko) => { let b = ''; req.on('data', c => { b += c; if (b.length > 2e5) { ko(new Error('troppo grande')); req.destroy(); } }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { ko(new Error('JSON non valido')); } }); });
 const safeEq = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y); };
-const pins = () => { try { return JSON.parse(process.env.TEAM_PINS || '{}'); } catch { return {}; } };
-const isAdmin = k => safeEq(k, process.env.ADMIN_KEY);
-const canTeam = (team, pin) => isAdmin(pin) || safeEq(pin, pins()[String(team)]);
+// Accesso: una sola password (SITE_PASSWORD). Il cookie è una firma HMAC, valida 180 giorni.
+const PASS = () => process.env.SITE_PASSWORD || '';
+const SECRET = () => process.env.SESSION_SECRET || crypto.createHash('sha256').update('ff1:' + PASS()).digest('hex');
+const sign = exp => exp + '.' + crypto.createHmac('sha256', SECRET()).update(String(exp)).digest('hex');
+const cookieOf = req => { const m = /(?:^|;\s*)ff1=([^;]+)/.exec(req.headers.cookie || ''); return m ? decodeURIComponent(m[1]) : ''; };
+function authed(req) {
+  if (!PASS()) return true; // in locale, senza password, tutto aperto
+  const c = cookieOf(req), exp = +c.split('.')[0];
+  return !!exp && exp > Date.now() && safeEq(c, sign(exp));
+}
+const tries = new Map(); // limite ai tentativi di accesso per indirizzo
+function loginOk(req) { const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0]; const t = tries.get(ip) || { n: 0, at: Date.now() }; if (Date.now() - t.at > 15 * 60e3) { t.n = 0; t.at = Date.now(); } t.n++; tries.set(ip, t); return t.n <= 10; }
 
 // Orario di consegna: inizio delle qualifiche (sprint: venerdì) — da OpenF1 se disponibile
 async function deadline(L, g) {
@@ -59,19 +68,20 @@ async function publicLeague() {
   for (const n of Object.keys(L.lineups || {})) {
     const g = L.calendar[n - 1]; const open = Date.now() >= await deadline(L, g);
     lineups[n] = {};
-    for (const t of Object.keys(L.lineups[n])) { const l = L.lineups[n][t]; lineups[n][t] = l.hidden && !open ? { hidden: true, at: l.at } : l; }
+    for (const t of Object.keys(L.lineups[n])) lineups[n][t] = L.lineups[n][t];
+    void open;
   }
   const nextN = S.next || L.calendar.length;
   const teams = L.teams.map(t => {
     const C = lg.contracts(L, t.id, nextN);
     const g = L.calendar[nextN - 1];
     const wk = lg.weekOf(L, lg.dParse(g.date));
-    const dl = lg.devLevels(L, t.id, wk);
+    const dl = lg.devLevels(L, t.id, wk, 'real');
     const history = Object.keys(S.days).map(n => { const r = S.days[n].find(x => x.team === t.id); return r ? { n: +n, score: r.score, pos: r.pos, mpts: r.mpts } : null; }).filter(Boolean);
     return { ...t, points: S.mondiale[t.id] || 0, dev: dl, pu: C.pu, use: C.use, blocked: C.blocked, frozen: C.frozen, history };
   });
   const { lineups: _l, developments, ...rest } = L;
-  return { ...rest, lineups, developments: (developments || []).map(d => ({ team: d.team, date: d.date, singles: d.singles, pack: d.pack, cost: d.cost })), teams, computed: { mondiale: S.mondiale, days: S.days, last: S.last, next: S.next, values: S.valuesAt[nextN] || L.values, valuesAt: Object.fromEntries(Object.keys(S.valuesAt).filter(n => +n <= nextN).map(n => [n, S.valuesAt[n]])), points: Object.fromEntries(Object.keys(S.points).map(n => [n, { drivers: S.points[n].drivers, teams: S.points[n].teams }])), deadline: new Date(await deadline(L, L.calendar[nextN - 1])).toISOString() } };
+  return { ...rest, lineups, developments: (developments || []).map(d => ({ team: d.team, date: d.date, singles: d.singles, pack: d.pack, cost: d.cost })), teams, computed: { mondiale: S.mondiale, days: S.days, last: S.last, next: S.next, values: S.valuesAt[nextN] || L.values, valuesAt: Object.fromEntries(Object.keys(S.valuesAt).filter(n => +n <= nextN).map(n => [n, S.valuesAt[n]])), points: Object.fromEntries(Object.keys(S.points).map(n => [n, { drivers: S.points[n].drivers, teams: S.points[n].teams, dnf: Object.keys(S.points[n].detail).filter(c => S.points[n].detail[c].st === 'dnf') }])), myProj: L.me ? L.calendar.map(g => lg.devLevels(L, L.me.team, lg.weekOf(L, lg.dParse(g.date)), 'all')) : null, myReal: L.me ? L.calendar.map(g => lg.devLevels(L, L.me.team, lg.weekOf(L, lg.dParse(g.date)), 'real')) : null, myViol: L.me ? lg.contracts(L, L.me.team, L.calendar.length + 1).viol : [], week: lg.weekOf(L, new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()))), deadline: new Date(await deadline(L, L.calendar[nextN - 1])).toISOString() } };
 }
 
 // ---------- pitwall: istantanea + Fanta live ----------
@@ -98,6 +108,25 @@ async function live(sessionKey, t) {
   const vis = {};
   for (const tm of L.teams) { const l = lineups[tm.id]; if (l && l.p1) vis[tm.id] = l.hidden && gp && Date.now() < await deadline(L, gp) ? { hidden: true } : { p1: l.p1, p2: l.p2, t: l.t, pu: l.pu || null }; }
   return { ...snap, gp: gp ? { n: gp.n, name: gp.name, comp: gp.comp } : null, demo: demo ? demo.label : null, lineups: vis, fanta };
+}
+
+// ---------- passo dalle prove: ordine dei migliori giri nell'ultima sessione del weekend ----------
+async function pace(n) {
+  const L = store.get(), g = L.calendar[(n || 1) - 1];
+  if (!g) return { order: [], source: null };
+  try {
+    const ss = await f1.sessions(+g.date.slice(0, 4));
+    const day = Date.parse(g.date), now = Date.now();
+    const done = ss.filter(s => Math.abs(Date.parse(s.date_start) - day) < 4 * 864e5 && Date.parse(s.date_end) < now && !/^Race$/i.test(s.session_name)).sort((a, b) => Date.parse(b.date_start) - Date.parse(a.date_start));
+    for (const s of done) {
+      const [laps, drv] = await Promise.all([f1.q('laps', { session_key: s.session_key }, 3600e3), f1.drivers(s.session_key, s)]);
+      const { byNum } = f1.driverMap(L, drv); const best = {};
+      for (const l of laps) if (l.lap_duration && !l.is_pit_out_lap) { const c = byNum[l.driver_number] && byNum[l.driver_number].code; if (c && (!best[c] || l.lap_duration < best[c])) best[c] = l.lap_duration; }
+      const order = Object.keys(best).sort((a, b) => best[a] - best[b]);
+      if (order.length >= 10) return { order, best, source: `${s.session_name} · ${s.country_name}` };
+    }
+  } catch { /* nessun dato: si usa l'ordine dei valori */ }
+  return { order: [], source: null };
 }
 
 // ---------- validazione formazione ----------
@@ -149,10 +178,8 @@ async function api(req, res, url) {
     }
     if (p === '/api/lineup' && req.method === 'POST') {
       const b = await readBody(req); const L = store.get();
-      if (!process.env.ADMIN_KEY && !process.env.TEAM_PINS) return bad(res, 403, 'Consegna non ancora attiva: va impostato il PIN delle squadre');
-      if (!canTeam(b.team, b.pin)) return bad(res, 403, 'PIN della squadra non corretto');
+      if (b.remove) { const n = +b.gp; if (L.lineups[n]) delete L.lineups[n][+b.team]; const s = await store.save(`Formazione rimossa GP ${n}`); return send(res, 200, { ok: true, persisted: s.persisted }); }
       const v = await validateLineup(L, b);
-      if (!isAdmin(b.pin) && Date.now() > await deadline(L, L.calendar[v.n - 1])) return bad(res, 403, 'Consegna chiusa: le qualifiche sono iniziate');
       if (b.dryRun) return send(res, 200, { ok: true, dry: true, warn: v.warn, cred: v.lineup.cred });
       L.lineups = L.lineups || {}; L.lineups[v.n] = L.lineups[v.n] || {}; L.lineups[v.n][v.team.id] = v.lineup;
       const s = await store.save(`Formazione ${v.team.name} GP ${v.n}`);
@@ -160,25 +187,36 @@ async function api(req, res, url) {
     }
     if (p === '/api/dev' && req.method === 'POST') {
       const b = await readBody(req); const L = store.get();
-      if (!canTeam(b.team, b.pin)) return bad(res, 403, 'PIN della squadra non corretto');
       const singles = (b.singles || []).filter(s => 'MAT'.includes(s.c) && s.lvl >= 1 && s.lvl <= 6).slice(0, 2).map(s => ({ c: s.c, lvl: +s.lvl }));
       const pack = Math.max(0, Math.min(3, +b.pack || 0));
       if (!singles.length && !pack) return bad(res, 400, 'Scegli almeno uno sviluppo');
       if (singles.length && pack) return bad(res, 400, 'Il pacchetto completo occupa entrambi gli slot');
       const cost = singles.reduce((s, x) => s + L.rules.devCost[x.lvl - 1], 0) + (pack ? L.rules.packs[pack - 1].cost : 0);
       L.developments = L.developments || [];
-      L.developments.push({ team: +b.team, date: new Date().toISOString().slice(0, 10), singles, pack, cost });
+      L.developments.push({ team: +b.team, date: /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : new Date().toISOString().slice(0, 10), singles, pack, cost });
       const s = await store.save(`Sviluppo squadra ${b.team}`);
       return send(res, 200, { ok: true, cost, persisted: s.persisted });
     }
     if (p === '/api/admin' && req.method === 'POST') {
       const b = await readBody(req);
-      if (!isAdmin(b.key)) return bad(res, 403, 'Chiave non valida');
       const L = store.get();
       for (const k of ['results', 'valuesOverride', 'values', 'calendar', 'teams', 'drivers', 'demo', 'albo', 'downloads', 'lineups', 'developments']) if (b.patch && b.patch[k] !== undefined) L[k] = b.patch[k];
       const s = await store.save('Aggiornamento amministratore');
       return send(res, 200, { ok: true, persisted: s.persisted });
     }
+    if (p === '/api/me' && req.method === 'POST') {
+      const b = await readBody(req); const L = store.get(); L.me = L.me || {};
+      if (b.puMax) L.me.puMax = Math.max(3, Math.min(5, +b.puMax));
+      if (b.puPins) L.me.puPins = Object.fromEntries(Object.entries(b.puPins).filter(([k, v]) => +k >= 1 && +k <= 24 && +v >= 1 && +v <= 5).map(([k, v]) => [k, +v]));
+      if (b.proj) L.me.proj = { pen: Math.max(0, +b.proj.pen || 0), fin: Math.max(1, +b.proj.fin || 1), alpha: Math.max(0, +b.proj.alpha || 0) };
+      if (b.planStatus) for (const it of L.me.plan || []) if (b.planStatus[it.id]) it.status = ['planned', 'sent', 'done', 'cancelled'].includes(b.planStatus[it.id]) ? b.planStatus[it.id] : it.status;
+      if (b.addLedger) { const x = b.addLedger; const a = +String(x.a).replace(',', '.'); if (!x.lab || !isFinite(a)) throw new Error('Voce non valida'); L.me.ledger = L.me.ledger || []; L.me.ledger.push({ id: crypto.randomBytes(4).toString('hex'), n: Math.max(0, Math.min(24, +x.n || 0)), lab: String(x.lab).slice(0, 80), a: Math.round(a * 100) / 100 }); }
+      if (b.delLedger) L.me.ledger = (L.me.ledger || []).filter(x => x.id !== b.delLedger);
+      if (b.gpExtra) { const n = +b.gpExtra.n; if (n >= 1 && n <= 24) { L.results = L.results || {}; L.results[n] = { ...(L.results[n] || {}), pole: 'pole' in b.gpExtra ? b.gpExtra.pole : (L.results[n] || {}).pole, repairs: 'repairs' in b.gpExtra ? b.gpExtra.repairs : (L.results[n] || {}).repairs }; } }
+      const s = await store.save('Aggiornamento personale');
+      return send(res, 200, { ok: true, persisted: s.persisted });
+    }
+    if (p === '/api/pace') return send(res, 200, await pace(+Q.get('gp')));
     if (p === '/api/export.csv') {
       const S = await seasonCalc(); const L = store.get();
       const lines = ['GP;Squadra;Piloti;Scuderia;Base;Moltiplicatore;Punti;Posizione;PuntiMondiale'];
@@ -196,6 +234,7 @@ async function api(req, res, url) {
 function serveStatic(req, res, url) {
   let f = decodeURIComponent(url.pathname);
   if (f === '/' || !path.extname(f)) f = '/index.html';
+  res.setHeader('X-Robots-Tag', 'noindex');
   const full = path.normalize(path.join(PUB, f));
   if (!full.startsWith(PUB)) { res.writeHead(403); return res.end(); }
   fs.readFile(full, (err, buf) => {
@@ -206,9 +245,20 @@ function serveStatic(req, res, url) {
   });
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname.startsWith('/api/')) return api(req, res, url);
+  if (url.pathname === '/api/login' && req.method === 'POST') {
+    if (!loginOk(req)) return bad(res, 429, 'Troppi tentativi: riprova tra 15 minuti');
+    let b = {}; try { b = await readBody(req); } catch { /* vuoto */ }
+    if (!PASS() || !safeEq(b.password, PASS())) return bad(res, 403, 'Password sbagliata');
+    const exp = Date.now() + 180 * 864e5;
+    return send(res, 200, { ok: true }, { 'Set-Cookie': `ff1=${encodeURIComponent(sign(exp))}; Path=/; Max-Age=${180 * 86400}; HttpOnly; SameSite=Lax${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}` });
+  }
+  if (url.pathname === '/api/logout') return send(res, 200, { ok: true }, { 'Set-Cookie': 'ff1=; Path=/; Max-Age=0' });
+  if (url.pathname === '/api/health') return api(req, res, url);
+  const open = authed(req);
+  if (url.pathname.startsWith('/api/')) return open ? api(req, res, url) : bad(res, 401, 'Serve la password');
+  if (!open && !/^\/(app\.css|favicon\.svg|login\.html)$/.test(url.pathname)) { url.pathname = '/login.html'; }
   return serveStatic(req, res, url);
 });
 

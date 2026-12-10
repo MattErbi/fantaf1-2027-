@@ -1,6 +1,6 @@
 # FantaF1 2027
 
-Sito della lega FantaF1 2027: tutte le sezioni del sito 2026 (Schiera formazione, Squadre, Classifica, Sviluppi, Calendario, Ultimo GP, Albo d'oro, Regolamento, Downloads) più il **Pitwall** con live timing per ogni squadra.
+Strumento personale di Imperium F1 Team per seguire tutta la lega FantaF1 2027: dashboard, formazione con ottimizzatore, pitwall con live timing, classifica, squadre, mercato valori, utilizzi, motori, sviluppi, finanze. Accesso con password (`SITE_PASSWORD`).
 
 ## Come funziona
 - `server.js`: server Node senza dipendenze. Serve il sito e fa da ponte verso [OpenF1](https://openf1.org) con cache e richieste a bassa frequenza.

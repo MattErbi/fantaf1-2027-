@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FantaF1 2027 · Accesso</title><meta name="robots" content="noindex"><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/app.css"></head>
+<body><main class="wrap" style="min-height:100vh;display:grid;place-items:center">
+<form class="card" id="f" style="width:min(380px,92vw);padding:28px">
+<div class="logo" style="margin-bottom:18px"><i>F1</i><b>Fanta<span>F1</span> 2027</b></div>
+<label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required autofocus>
+<button class="btn pri" style="width:100%;margin-top:14px;justify-content:center" type="submit">Entra</button>
+<p class="note" id="m" role="status"></p></form></main>
+<script>
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const m=document.getElementById('m');m.textContent='';
+const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('pw').value})});
+if(r.ok)location.href='/'+(location.hash||'');else{const j=await r.json().catch(()=>({}));m.textContent=j.error||'Errore';m.className='note bad'}};
+</script></body></html>

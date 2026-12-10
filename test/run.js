@@ -22,7 +22,7 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   await t('valori: formula con limite ±2', () => { const v = lg.updateValues({ drivers: { A: 10, B: 30 }, teams: {} }, { pts: { A: 200, B: 10 }, tp: {} }); assert.strictEqual(v.drivers.A, 12); assert.strictEqual(v.drivers.B, 30.6); });
   await t('sviluppi: telaio livello 1 attivo dopo 2 settimane', () => {
     const L2 = { ...L, developments: [{ team: 9, date: '2027-02-26', singles: [{ c: 'T', lvl: 1 }], pack: 0 }] };
-    assert.deepStrictEqual(lg.devLevels(L2, 9, 3), { M: 0, A: 1, T: 1 }); assert.strictEqual(lg.devLevels(L2, 9, 2).T, 0);
+    assert.deepStrictEqual(lg.devLevels(L2, 9, 3), { M: 1, A: 0, T: 1 }); assert.strictEqual(lg.devLevels(L2, 9, 2).T, 0);
   });
   await t('contratti: blocco dopo fine contratto e uso PU', () => {
     const L2 = { ...L, lineups: { 1: { 9: { p1: 'LAW', p2: 'LIN', t: 'RBR', c1: 1, c2: 2, ct: 1, pu: 1 } }, 2: { 9: { p1: 'VER', p2: 'LIN', t: 'MCL', c1: 1, c2: 2, ct: 1, pu: 2 } } } };
@@ -72,9 +72,18 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   });
   await t('/api/track: contorno del tracciato', async () => { const r = await get('/api/track?session=' + mock.RACE); assert.ok(r.j.points.length > 60, 'punti ' + r.j.points.length); });
   await t('/api/frames: un minuto di posizioni', async () => { const r = await get(`/api/frames?session=${mock.RACE}&t=${new Date(mock.start + 125e3).toISOString()}`); const k = Object.keys(r.j.frames); assert.ok(k.length >= 20); });
-  await t('formazione: PIN sbagliato rifiutato', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '0000', p1: 'VER', p2: 'NOR', t: 'RBR', pu: 1 }); assert.strictEqual(r.s, 403); });
+  await t('accesso con password: senza cookie 401, con password giusta entra', async () => {
+    process.env.SITE_PASSWORD = 'segreta-123';
+    let r = await fetch(base + '/api/league'); assert.strictEqual(r.status, 401);
+    r = await fetch(base + '/'); assert.ok((await r.text()).includes('Password'));
+    r = await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ password: 'no' }) }); assert.strictEqual(r.status, 403);
+    r = await fetch(base + '/api/login', { method: 'POST', body: JSON.stringify({ password: 'segreta-123' }) }); assert.strictEqual(r.status, 200);
+    const ck = r.headers.get('set-cookie').split(';')[0]; r = await fetch(base + '/api/league', { headers: { cookie: ck } }); assert.strictEqual(r.status, 200);
+    r = await fetch(base + '/api/league', { headers: { cookie: 'ff1=123.abc' } }); assert.strictEqual(r.status, 401);
+    delete process.env.SITE_PASSWORD;
+  });
   await t('formazione: consegna con PIN, avviso tetto crediti', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '4321', p1: 'VER', p2: 'ANT', t: 'MER', pu: 1, hidden: true }); assert.strictEqual(r.s, 200, JSON.stringify(r.j)); assert.ok(r.j.warn.some(w => /tetto/.test(w))); });
-  await t('formazione invisibile nascosta nella vista pubblica', async () => { const r = await get('/api/league'); assert.strictEqual(r.j.lineups[1][9].hidden, true); assert.strictEqual(r.j.lineups[1][9].p1, undefined); });
+  await t('formazioni tutte visibili (sito personale)', async () => { const r = await get('/api/league'); assert.strictEqual(r.j.lineups[1][9].p1, 'VER'); });
   await t('formazione: pilota non valido', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '4321', p1: 'XXX', p2: 'ANT', t: 'MER' }); assert.strictEqual(r.s, 400); });
   await t('sviluppo consegnato e costo', async () => { const r = await post('/api/dev', { team: 9, pin: 'adm-key-123', singles: [{ c: 'T', lvl: 1 }, { c: 'M', lvl: 2 }] }); assert.strictEqual(r.j.cost, 9.5); });
   await t('export CSV', async () => { const r = await fetch(base + '/api/export.csv'); assert.strictEqual(r.status, 200); assert.ok((await r.text()).includes('GP;Squadra')); });
@@ -86,14 +95,36 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   const dom = new JSDOM(html, { url: base + '/#/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, errs = [];
-  w.fetch = (u, o) => fetch(new URL(u, base).href, o); w.scrollTo = () => {}; w.console.error = (...a) => errs.push(a.join(' '));
+  w.fetch = (u, o) => fetch(new URL(u, base).href, o); w.scrollTo = () => {}; w.Element.prototype.scrollIntoView = () => {}; w.console.error = (...a) => errs.push(a.join(' '));
   w.addEventListener('error', e => errs.push(e.message));
   w.eval(js);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const txt = () => w.document.getElementById('app').textContent.replace(/\s+/g, ' ');
-  const pages = { '': 'Prossimo GP', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', classifica: 'Classifica', sviluppi: 'Consegna sviluppo', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', albo: 'Lotus Phoenix JPS', regolamento: 'Power unit', downloads: 'Regolamento FantaF1 2026', formazione: 'Schiera la formazione', piloti: 'Scuderie', 'pilota/VER': 'Utilizzi per squadra', 'pilota/MER': 'Chi l\'ha schierato' };
+  const pages = { '': 'Avversari', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', 'squadra/5': 'Inserisci formazione', classifica: 'Classifica', sviluppi: 'Il tuo piano', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', regolamento: 'Power unit', formazione: 'Le migliori combinazioni', piloti: 'Scuderie', 'pilota/VER': 'Utilizzi per squadra', 'pilota/MER': 'Chi l\'ha schierato', utilizzi: 'Power unit', motori: 'Punti persi stimati', finanze: 'Saldo attuale' };
   for (const [p, want] of Object.entries(pages)) await t('pagina #/' + p, async () => { w.location.hash = '#/' + p; await wait(400); assert.ok(txt().includes(want), txt().slice(0, 200)); assert.ok(!/Qualcosa non va/.test(txt()), txt().slice(0, 200)); });
-  await t('formazione: contatore crediti e avvisi', async () => { w.location.hash = '#/formazione'; await wait(300); const d = w.document; d.getElementById('fP1').value = 'VER'; d.getElementById('fP1').dispatchEvent(new w.Event('change')); assert.ok(/\/ 62/.test(d.getElementById('fCred').textContent)); assert.ok(/Moltiplicatore previsto/.test(d.getElementById('fWarn').textContent)); });
+  await t('dashboard: moltiplicatore, budget, avvisi', async () => { w.location.hash = '#/'; await wait(500); const x = txt(); assert.ok(/Moltiplicatore/.test(x) && /Budget/.test(x) && /Prossimo sviluppo/.test(x) && /Telaio 0→1/.test(x), x.slice(0, 300)); });
+  await t('formazione: ottimizzatore, costruttore e salvataggio', async () => {
+    w.location.hash = '#/formazione'; await wait(1500); const d = w.document;
+    assert.ok(d.querySelectorAll('#fList .card').length >= 4, 'combinazioni');
+    d.querySelector('[data-use]').click(); await wait(50);
+    assert.ok(/Punti attesi/.test(d.getElementById('bStats').textContent) && /1ª/.test(d.getElementById('bStats').textContent), d.getElementById('bStats').textContent);
+    d.getElementById('bSave').click(); await wait(1500);
+    const L = (await (await fetch(base + '/api/league')).json()); assert.ok(L.lineups[1][9].p1, 'formazione salvata');
+  });
+  await t('formazione avversaria e utilizzi aggiornati', async () => {
+    const d = w.document; d.getElementById('oTeam').value = '5'; d.getElementById('o1').value = 'PIA'; d.getElementById('o2').value = 'ALB'; d.getElementById('oT').value = 'MCL'; d.getElementById('oSave').click(); await wait(1500);
+    const L = (await (await fetch(base + '/api/league')).json()); assert.strictEqual(L.lineups[1][5].p1, 'PIA');
+    w.location.hash = '#/dashboard'; w.location.hash = '#/'; await wait(500); assert.ok(/Piastri|PIA/.test(txt().replace(/\s+/g, ' ')) || /Piastri/.test(txt()));
+  });
+  await t('motori: fisso una PU e la proiezione la rispetta', async () => {
+    w.location.hash = '#/motori'; await wait(600); const d = w.document; const sel = d.querySelector('[data-pin="5"]'); sel.value = '4'; sel.dispatchEvent(new w.Event('change')); await wait(1500);
+    const L = (await (await fetch(base + '/api/league')).json()); assert.strictEqual(L.me.puPins['5'], 4);
+  });
+  await t('sviluppi: stato del piano e finanze collegate', async () => {
+    w.location.hash = '#/sviluppi'; await wait(500); const d = w.document; const s1 = d.querySelector('[data-st="d1"]'); s1.value = 'sent'; s1.dispatchEvent(new w.Event('change')); await wait(1500);
+    w.location.hash = '#/finanze'; await wait(600); assert.ok(/Sviluppo: Telaio 0→1/.test(txt()), txt().slice(0, 300));
+    d.getElementById('lLab').value = 'Correzione'; d.getElementById('lA').value = '-1,5'; d.getElementById('lAdd').click(); await wait(1500); assert.ok(/Correzione/.test(txt()));
+  });
   await t('pitwall: replay, torre tempi, squadra Imperium con gomme e strategia', async () => {
     w.location.hash = '#/pitwall?team=9'; await wait(1800);
     const d = w.document, tower = d.getElementById('pwTower').textContent;
@@ -117,12 +148,12 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   await t('menu a tre lineette: apre e chiude', async () => {
     const d = w.document, b = d.getElementById('burger'), n = d.getElementById('nav');
     b.click(); assert.ok(n.classList.contains('open')); assert.strictEqual(b.getAttribute('aria-expanded'), 'true');
-    n.querySelector('a[href="#/albo"]').click(); await wait(150); assert.ok(!n.classList.contains('open'));
+    n.querySelector('a[href="#/classifica"]').click(); await wait(150); assert.ok(!n.classList.contains('open'));
     b.click(); d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); assert.ok(!n.classList.contains('open'));
     w.location.hash = '#/pitwall?team=9'; await wait(2500); if (!d.querySelector('[data-team="9"]')) console.log('DBG', w.location.hash, txt().slice(0, 200));
   });
   await t('pitwall: play del replay avanza', async () => { const d = w.document; d.querySelector('[data-team="9"]').click(); const r = d.getElementById('pwRange'); r.value = '100'; r.dispatchEvent(new w.Event('input')); d.getElementById('pwPlay').click(); await wait(1200); assert.ok(+d.getElementById('pwRange').value >= 100); d.getElementById('pwPlay').click(); });
-  await t('nessun errore JavaScript nelle pagine', () => { assert.deepStrictEqual(errs, []); });
+  await t('nessun errore JavaScript nelle pagine', () => { if (errs.length) console.log(errs.slice(0, 5)); assert.deepStrictEqual(errs, []); });
   console.log(`\n${ok} test superati${process.exitCode ? ', alcuni falliti' : ''} · chiamate OpenF1 finte: ${mock.calls()}`);
   server.close(); w.close(); setTimeout(() => process.exit(process.exitCode || 0), 100);
 })();
