@@ -126,4 +126,9 @@ label{display:block;font-size:13px;font-weight:600;color:var(--mute);margin-bott
 .live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red);animation:pulse 1.2s infinite}
 @keyframes pulse{50%{opacity:.2}}
 .msgs li{margin:6px 0;font-size:14px}
+.radios{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.radios li{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.radios .rhead{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.radios audio{width:100%;height:34px}
+.flag.WET{background:#1d4ed8;color:#fff}
 .up{color:var(--ok)}.down{color:var(--bad)}

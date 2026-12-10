@@ -54,6 +54,8 @@ async function fakeFetch(url) {
     case 'pit': rows = pits; break;
     case 'position': rows = position; break;
     case 'race_control': rows = [{ date: new Date(start + 600e3).toISOString(), lap_number: 7, category: 'SafetyCar', message: 'VIRTUAL SAFETY CAR DEPLOYED', flag: null }]; break;
+    case 'weather': rows = Array.from({ length: 80 }, (_, i) => ({ date: new Date(start - 600e3 + i * 60e3).toISOString(), air_temperature: 26, track_temperature: 34 - i * 0.05, humidity: 55, wind_speed: 2.1, wind_direction: 180, rainfall: i > 60 && i < 66 ? 1 : 0, pressure: 1012 })); break;
+    case 'team_radio': rows = [{ date: new Date(start + 300e3).toISOString(), driver_number: 30, recording_url: 'https://livetiming.formula1.com/static/2026/x/TeamRadio/LIALAW01_30.mp3' }, { date: new Date(start + 900e3).toISOString(), driver_number: 1, recording_url: 'https://livetiming.formula1.com/static/2026/x/TeamRadio/MAXVER01_1.mp3' }, { date: new Date(start + 2000e3).toISOString(), driver_number: 30, recording_url: 'https://livetiming.formula1.com/static/2026/x/TeamRadio/LIALAW02_30.mp3' }]; break;
     case 'intervals': { const t = Date.parse(parts.find(x => x[0] === 'date' && x[1] === '<')[2]); rows = rOrder.filter(n => n !== 77).map((n, i) => ({ driver_number: n, gap_to_leader: i ? +(i * 1.7).toFixed(3) : 0, interval: i ? 1.7 : 0, date: new Date(t - 2000).toISOString() })); break; }
     case 'location': {
       const a = Date.parse(parts.find(x => x[0] === 'date' && x[1] === '>')[2]), b = Date.parse(parts.find(x => x[0] === 'date' && x[1] === '<')[2]);

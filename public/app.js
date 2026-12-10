@@ -34,7 +34,7 @@ const multVal = lvl => LG.rules.val[lvl || 0];
 
 // ---------- router ----------
 let cleanup = null;
-const routes = { '': home, squadre, squadra, classifica, sviluppi, calendario, 'ultimo-gp': ultimo, gp: ultimo, albo, regolamento, downloads, formazione, pitwall };
+const routes = { '': home, squadre, squadra, piloti, pilota, classifica, sviluppi, calendario, 'ultimo-gp': ultimo, gp: ultimo, albo, regolamento, downloads, formazione, pitwall };
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
   const h = location.hash.replace(/^#\/?/, '');
@@ -130,7 +130,50 @@ async function squadra(id) {
     <div class="card"><h3>Formazioni consegnate</h3><div class="scroll" style="margin-top:10px">${hist.length ? `<table><thead><tr><th>GP</th><th>Piloti</th><th>Scuderia</th><th class="r">PU</th></tr></thead><tbody>${hist.map(h => `<tr><td>${h.n}. ${esc(LG.calendar[h.n - 1].code)}</td><td>${h.l.hidden ? '🔒 invisibile' : esc(lastName(h.l.p1) + ' · ' + lastName(h.l.p2))}</td><td>${h.l.hidden ? '' : esc(f1t(h.l.t).name)}</td><td class="r mono">${h.l.pu || ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nessuna formazione</div>'}</div></div>
   </div>
   <div class="card sec"><h3>Utilizzi</h3><div class="small mute" style="margin:4px 0 10px">Piloti massimo ${LG.rules.limD} gare, scuderie massimo ${LG.rules.limT}${t.blocked.length ? ` · bloccati al prossimo GP: ${t.blocked.map(nm).join(', ')}` : ''}</div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${Object.keys(t.use).length ? Object.entries(t.use).sort((a, b) => b[1] - a[1]).map(([c, u]) => `<span class="chip">${esc(nm(c))} ${u}/${c in LG.f1teams ? LG.rules.limT : LG.rules.limD}</span>`).join('') : '<span class="mute">Ancora nessuno</span>'}</div></div>`;
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${Object.keys(t.use).length ? Object.entries(t.use).sort((a, b) => b[1] - a[1]).map(([c, u]) => `<a class="chip" href="#/pilota/${esc(c)}" style="text-decoration:none">${esc(nm(c))} ${u}/${c in LG.f1teams ? LG.rules.limT : LG.rules.limD}</a>`).join('') : '<span class="mute">Ancora nessuno</span>'}</div></div>`;
+}
+
+// ---------- PILOTI E SCUDERIE ----------
+const isTeamC = c => c in LG.f1teams;
+const limOf = c => isTeamC(c) ? LG.rules.limT : LG.rules.limD;
+function valSeries(c) { const V = LG.computed.valuesAt || {}; return Object.keys(V).map(Number).sort((a, b) => a - b).map(n => ({ n, v: isTeamC(c) ? V[n].teams[c] : V[n].drivers[c] })).filter(x => x.v != null); }
+function ptsSeries(c) { const P = LG.computed.points || {}; return Object.keys(P).map(Number).sort((a, b) => a - b).map(n => ({ n, v: (isTeamC(c) ? P[n].teams : P[n].drivers)[c] ?? 0 })); }
+function lineChart(arr, color) {
+  if (arr.length < 2) return `<div class="empty small">Il grafico compare dopo il primo GP</div>`;
+  const W = 600, H = 180, p = 28, vs = arr.map(x => x.v), lo = Math.min(...vs) - 1, hi = Math.max(...vs) + 1;
+  const X = i => p + i * (W - 2 * p) / (arr.length - 1), Y = v => H - p - (v - lo) / (hi - lo || 1) * (H - 2 * p);
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Andamento del valore"><polyline fill="none" stroke="${color}" stroke-width="3" stroke-linejoin="round" points="${arr.map((x, i) => X(i).toFixed(1) + ',' + Y(x.v).toFixed(1)).join(' ')}"/>${arr.map((x, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(x.v).toFixed(1)}" r="4" fill="${color}"><title>GP ${x.n}: ${nf(x.v)}</title></circle>`).join('')}<text x="${p}" y="16" fill="#8a93a6" font-size="12">${nf(hi - 1)}</text><text x="${p}" y="${H - 6}" fill="#8a93a6" font-size="12">${nf(lo + 1)}</text></svg>`;
+}
+function barChart(arr, color) {
+  if (!arr.length) return `<div class="empty small">Nessun GP corso</div>`;
+  const W = 600, H = 180, p = 22, mx = Math.max(1, ...arr.map(x => x.v)), bw = Math.min(46, (W - 2 * p) / arr.length);
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Punti per GP">${arr.map((x, i) => { const h = x.v / mx * (H - 2 * p); return `<rect x="${(p + i * bw + 2).toFixed(1)}" y="${(H - p - h).toFixed(1)}" width="${Math.max(2, bw - 4).toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${color}"><title>${esc(LG.calendar[x.n - 1].name)}: ${x.v} punti</title></rect><text x="${(p + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" fill="#8a93a6" font-size="11" text-anchor="middle">${esc(LG.calendar[x.n - 1].code)}</text>`; }).join('')}</svg>`;
+}
+async function piloti() {
+  const row = c => { const vs = valSeries(c), ps = ptsSeries(c), now = valOf(c), d0 = vs.length ? now - vs[0].v : 0, tot = ps.reduce((a, x) => a + x.v, 0), color = isTeamC(c) ? f1t(c).color : f1t(LG.drivers[c].team).color;
+    return `<tr><td><span class="dot" style="background:${color}"></span> <a href="#/pilota/${esc(c)}" style="font-weight:700;text-decoration:none">${esc(nm(c))}</a>${isTeamC(c) ? '' : ` <span class="small dim">${esc(f1t(LG.drivers[c].team).name)}</span>`}</td><td class="r mono"><b>${nf(now)}</b></td><td class="r mono small ${d0 > 0 ? 'up' : d0 < 0 ? 'down' : 'dim'}">${d0 ? (d0 > 0 ? '▲' : '▼') + nf(Math.abs(d0)) : '–'}</td><td class="r mono">${ps.length ? tot : '–'}</td><td class="r mono dim">${ps.length ? nf(tot / ps.length, 0) : '–'}</td></tr>`; };
+  const head = `<thead><tr><th>Nome</th><th class="r">Valore</th><th class="r">Dall'inizio</th><th class="r">Punti</th><th class="r">Media</th></tr></thead>`;
+  app.innerHTML = `<div class="head"><div><div class="kick">Mercato</div><h2>Piloti e scuderie</h2></div><span class="mute small">${esc(LG.values.note || '')}</span></div>
+  <div class="grid g2"><div class="card scroll"><h3>Piloti</h3><table style="margin-top:8px">${head}<tbody>${Object.keys(LG.drivers).sort((a, b) => valOf(b) - valOf(a)).map(row).join('')}</tbody></table></div>
+  <div class="card scroll"><h3>Scuderie</h3><table style="margin-top:8px">${head}<tbody>${Object.keys(LG.f1teams).sort((a, b) => valOf(b) - valOf(a)).map(row).join('')}</tbody></table></div></div>`;
+}
+async function pilota(code) {
+  code = String(code || '').toUpperCase();
+  if (!LG.drivers[code] && !isTeamC(code)) return piloti();
+  const tm = isTeamC(code), color = tm ? f1t(code).color : f1t(LG.drivers[code].team).color;
+  const vs = valSeries(code), ps = ptsSeries(code), tot = ps.reduce((a, x) => a + x.v, 0), lim = limOf(code);
+  const used = Object.keys(LG.lineups).map(Number).sort((a, b) => b - a).flatMap(n => Object.entries(LG.lineups[n]).filter(([, l]) => !l.hidden && [l.p1, l.p2, l.t].includes(code)).map(([tid]) => ({ n, team: team(tid) })));
+  const best = ps.length ? ps.reduce((a, b) => b.v > a.v ? b : a) : null;
+  app.innerHTML = `<div class="card" style="border-left:6px solid ${color}"><div class="kick">${tm ? 'Scuderia' : esc(f1t(LG.drivers[code].team).name)}</div><h1 style="font-size:clamp(30px,5vw,48px);margin-top:6px">${esc(nm(code))}</h1>
+    <div class="grid g4" style="margin-top:18px"><div class="kpi"><div class="l">Valore</div><div class="n">${nf(valOf(code))}</div><div class="small mute">crediti al prossimo GP</div></div>
+    <div class="kpi"><div class="l">Punti stagione</div><div class="n">${ps.length ? tot : '–'}</div><div class="small mute">${ps.length ? `media ${nf(tot / ps.length, 0)} a GP` : 'nessun GP corso'}</div></div>
+    <div class="kpi"><div class="l">GP migliore</div><div class="n">${best ? best.v : '–'}</div><div class="small mute">${best ? esc(LG.calendar[best.n - 1].name) : ''}</div></div>
+    <div class="kpi"><div class="l">Schierato</div><div class="n">${used.length}</div><div class="small mute">volte nella lega</div></div></div></div>
+  <div class="grid g2 sec"><div class="card"><h3>Valore GP per GP</h3>${lineChart(vs, color)}</div><div class="card"><h3>Punti base GP per GP</h3>${barChart(ps, color)}</div></div>
+  <div class="grid g2 sec">
+    <div class="card"><h3>Utilizzi per squadra</h3><div class="small mute" style="margin:4px 0 10px">Limite ${lim} gare a stagione</div><table><tbody>${LG.teams.map(t => { const u = t.use[code] || 0, bl = t.blocked.includes(code), fr = t.frozen[code] != null; return `<tr class="${t.id === ME ? 'me' : ''}"><td><span class="dot" style="background:${t.color}"></span> ${esc(t.name)}</td><td style="width:38%"><div class="bar"><i style="width:${u / lim * 100}%;background:${u >= lim ? 'var(--bad)' : t.color}"></i></div></td><td class="r mono">${u}/${lim}</td><td class="small">${u >= lim ? '<span class="bad">esaurito</span>' : bl ? '<span class="warn">bloccato al prossimo GP</span>' : fr ? '<span class="ok">in contratto</span>' : `<span class="dim">ne restano ${lim - u}</span>`}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="card"><h3>Chi l'ha schierato</h3><div class="scroll" style="margin-top:10px">${used.length ? `<table><tbody>${used.map(x => `<tr><td class="mono dim">${x.n}</td><td>${esc(LG.calendar[x.n - 1].name)}</td><td><span class="dot" style="background:${x.team.color}"></span> ${esc(x.team.name)}</td><td class="r mono">${LG.computed.points[x.n] ? (tm ? LG.computed.points[x.n].teams : LG.computed.points[x.n].drivers)[code] ?? '' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nessuno ancora</div>'}</div><p class="note">Le formazioni invisibili compaiono dopo l'inizio delle qualifiche.</p></div>
+  </div>`;
 }
 
 // ---------- CALENDARIO ----------
@@ -156,7 +199,7 @@ async function ultimo(arg) {
     app.innerHTML = `<div class="head"><div><div class="kick">GP ${n} · ${fmtD(g.date, { day: 'numeric', month: 'long' })}${d.provisional ? ' · provvisorio' : ''}</div><h2>${esc(g.name)}</h2></div>${gpSel}</div>
     <div class="card scroll"><table><thead><tr><th>Pos.</th><th>Squadra</th><th>Pilota 1</th><th>Pilota 2</th><th>Scuderia</th><th class="r">Base</th><th class="r">Molt.</th><th class="r">Punti</th><th class="r">Mondiale</th></tr></thead>
     <tbody>${d.rows.filter(r => r.score != null).map(r => `<tr class="${r.team === ME ? 'me' : ''}"><td class="mono">${r.pos}</td><td><span class="dot" style="background:${team(r.team).color}"></span> <b>${esc(r.name)}</b>${r.official ? ' <span class="chip">ufficiale</span>' : ''}</td>
-      <td>${r.lineup ? `${esc(lastName(r.lineup.p1))} <span class="dim mono small">${pts(r.lineup.p1)}</span>` : ''}</td><td>${r.lineup ? `${esc(lastName(r.lineup.p2))} <span class="dim mono small">${pts(r.lineup.p2)}</span>` : ''}</td><td>${r.lineup ? `${esc(f1t(r.lineup.t).name)} <span class="dim mono small">${d.tp[r.lineup.t] ?? ''}</span>` : ''}</td>
+      <td>${r.lineup ? `<a href="#/pilota/${esc(r.lineup.p1)}">${esc(lastName(r.lineup.p1))}</a> <span class="dim mono small">${pts(r.lineup.p1)}</span>` : ''}</td><td>${r.lineup ? `<a href="#/pilota/${esc(r.lineup.p2)}">${esc(lastName(r.lineup.p2))}</a> <span class="dim mono small">${pts(r.lineup.p2)}</span>` : ''}</td><td>${r.lineup ? `${esc(f1t(r.lineup.t).name)} <span class="dim mono small">${d.tp[r.lineup.t] ?? ''}</span>` : ''}</td>
       <td class="r mono">${r.base ?? ''}</td><td class="r mono">${nf(r.mult, 2)}</td><td class="r mono"><b>${r.score}</b></td><td class="r mono">+${r.mpts}</td></tr>`).join('')}</tbody></table></div>
     <div class="grid g3 sec">${[['Qualifica', d.quali.map(c => ({ c }))], ['Griglia', d.grid.map(c => ({ c }))], ['Gara', d.race]].map(([h, arr]) => `<div class="card"><h3>${h}</h3><ol class="small" style="margin:10px 0 0;padding-left:22px;columns:2">${arr.map(x => `<li>${esc(x.c)}${x.st && x.st !== 'ok' ? ` <span class="bad">${x.st.toUpperCase()}</span>` : ''}</li>`).join('')}</ol></div>`).join('')}</div>`;
   }
@@ -283,10 +326,12 @@ async function pitwall(_, q) {
       <div class="trackbox"><svg id="pwSvg" viewBox="0 0 1000 690" role="img" aria-label="Tracciato con le auto"></svg><div class="hud" id="pwHud"></div></div>
       <div class="scrub" id="pwScrub" hidden><button class="btn" id="pwPlay" aria-label="Play">▶</button><input type="range" id="pwRange" min="0" max="1000" value="1000" aria-label="Momento della sessione"><select id="pwSpeed" style="width:auto"><option value="1">×1</option><option value="4">×4</option><option value="8" selected>×8</option><option value="16">×16</option><option value="32">×32</option></select><span class="mono small" id="pwClock"></span></div>
       <div id="pwMine" class="sec"><div id="pwPick"></div><div id="pwCards"></div></div>
+      <div class="card sec"><div class="head" style="margin-bottom:6px"><h3>Team radio</h3><span class="small mute" id="pwRadioSub"></span></div><ul class="radios" id="pwRadio"></ul></div>
     </div>
     <div>
       <div class="card tower" id="pwTower"><div class="empty"><span class="spin"></span> Carico i dati della sessione da OpenF1…</div></div>
       <div class="grid g2 sec" id="pwFanta"></div>
+      <div class="card sec" id="pwWx"></div>
       <div class="card sec"><h3>Direzione gara</h3><ul class="msgs" id="pwMsgs" style="padding-left:18px;margin:8px 0 0"></ul></div>
     </div>
   </div>
@@ -396,10 +441,11 @@ async function pitwall(_, q) {
     if (!sn) return;
     const M = mineSet();
     const flag = sn.flag ? `<span class="flag ${esc(sn.flag)}">${esc(sn.flag === 'SC' ? 'SAFETY CAR' : sn.flag)}</span>` : '';
-    $('#pwHud').innerHTML = `<span class="chip">${esc(sn.session.country)} · ${esc(sn.session.name)}</span>${sn.lap ? `<span class="chip mono">Giro ${sn.lap}${sn.totalLaps ? '/' + sn.totalLaps : ''}</span>` : ''}${flag}${S.err ? '<span class="chip warn">dati in ritardo</span>' : ''}`;
+    const wx = sn.weather;
+    $('#pwHud').innerHTML = `<span class="chip">${esc(sn.session.country)} · ${esc(sn.session.name)}</span>${sn.lap ? `<span class="chip mono">Giro ${sn.lap}${sn.totalLaps ? '/' + sn.totalLaps : ''}</span>` : ''}${flag}${wx ? `<span class="chip">🌡 ${nf(wx.track, 0)}° pista</span>${wx.rain ? '<span class="flag WET">🌧 Pioggia</span>' : wx.rainRecent ? '<span class="chip warn">🌧 Pioggia di recente</span>' : ''}` : ''}${S.err ? '<span class="chip warn">dati in ritardo</span>' : ''}`;
     $('#pwTower').innerHTML = `<table><thead><tr><th>Pos</th><th>Pilota</th><th class="r">Distacco</th><th class="c">Gomma</th><th class="r">Soste</th><th class="r">Passo</th></tr></thead><tbody>${sn.cars.map(c => `<tr class="${M.drv.has(c.code) || (M.team && c.team === M.team) ? 'sel' : ''}"><td class="mono">${c.out ? `<span class="bad small">${esc(c.status)}</span>` : c.pos || '–'}</td><td><span class="code"><span class="dot" style="background:${c.color || '#888'}"></span>${esc(c.code)}${M.drv.has(c.code) ? ' <span style="color:' + team(S.team).color + '">●</span>' : ''}</span></td><td class="r mono small">${c.out ? `<span class="bad">${esc(c.note)}</span>` : c.pos === 1 ? 'Leader' : c.gap == null ? '' : typeof c.gap === 'number' ? '+' + nf(c.gap, 1) : esc(c.gap)}</td><td class="c">${tyre(c.compound)}<span class="small dim mono"> ${c.tyreAge ?? ''}</span></td><td class="r mono">${c.stops}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('')}</tbody></table>`;
     $('#pwMsgs').innerHTML = sn.msgs.length ? sn.msgs.map(m => `<li><span class="mono dim small">${m.lap ? 'G' + m.lap : fmtT(m.t)}</span> ${esc(m.msg)}</li>`).join('') : '<li class="mute">Nessun messaggio</li>';
-    drawMine(); drawFanta();
+    drawMine(); drawFanta(); drawWx(); drawRadio();
     $('#pwNote').innerHTML = `Dati OpenF1${S.live ? ' in tempo reale' : ', replay della sessione'}. Strategia e passo sono stime: passo = media degli ultimi 5 giri puliti; soste previste dalla vita tipica delle mescole (S≈20, M≈30, H≈40 giri). ${sn.demo ? `<b>Prova del pitwall:</b> ${esc(sn.demo)}, con le formazioni note.` : ''}`;
   }
   function carCard(c, label) {
@@ -440,7 +486,38 @@ async function pitwall(_, q) {
       ${l.t ? `<div class="card sec" style="border-top:4px solid ${f1t(l.t).color}"><div class="head" style="margin-bottom:8px"><h3>Scuderia · ${esc(f1t(l.t).name)}</h3><span class="mono">${tp != null ? tp + ' punti fanta' : ''}</span></div>
       <table><tbody>${tcars.map(c => `<tr><td class="mono">${c.out ? `<span class="bad">${esc(c.status)}</span>` : 'P' + (c.pos || '–')}</td><td><b>${esc(c.code)}</b></td><td>${tyre(c.compound)} <span class="small dim">${c.tyreAge ?? ''} giri</span></td><td>${c.out ? `<span class="bad">${esc(c.note)}</span>` : `${c.stops} ${c.stops === 1 ? 'sosta' : 'soste'}${c.plan != null ? ` · strategia a ${c.plan}` : ''}`}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('') || '<tr><td class="mute">Auto non trovate</td></tr>'}</tbody></table></div>` : ''}`;
   }
-  function bindManual() { for (const k of ['p1', 'p2', 't']) { const s = document.getElementById('pwM' + k); if (s) s.onchange = () => { S.manual = { ...(S.manual || {}), [k]: s.value }; if (!S.manual.p1 && !S.manual.p2 && !S.manual.t) S.manual = null; drawMine(); drawCars(); drawAll(); }; } }
+  function bindManual() { for (const k of ['p1', 'p2', 't']) { const s = document.getElementById('pwM' + k); if (s) s.onchange = () => { S.manual = { ...(S.manual || {}), [k]: s.value }; if (!S.manual.p1 && !S.manual.p2 && !S.manual.t) S.manual = null; drawAll(); }; } }
+  function drawWx() {
+    const w = S.snap.weather, box = $('#pwWx');
+    if (!w) { box.innerHTML = '<h3>Meteo in pista</h3><div class="mute small" style="margin-top:6px">Nessun dato meteo per questa sessione</div>'; return; }
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'], dir = w.windDir != null ? dirs[Math.round(w.windDir / 45) % 8] : '';
+    const trend = w.trackTrend == null || Math.abs(w.trackTrend) < 0.3 ? 'stabile' : w.trackTrend > 0 ? `in salita (+${nf(w.trackTrend, 1)}° in 15')` : `in calo (${nf(w.trackTrend, 1)}° in 15')`;
+    box.innerHTML = `<div class="head" style="margin-bottom:8px"><h3>Meteo in pista</h3>${w.rain ? '<span class="flag WET">🌧 Pioggia</span>' : w.rainRecent ? '<span class="chip warn">Pioggia negli ultimi 15 minuti</span>' : '<span class="chip">Asciutto</span>'}</div>
+      <div class="stats" style="margin-top:0"><div><span>Pista</span><b>${nf(w.track, 1)}°</b></div><div><span>Aria</span><b>${nf(w.air, 1)}°</b></div><div><span>Umidità</span><b>${nf(w.hum, 0)}%</b></div><div><span>Vento</span><b>${nf(w.wind, 1)} m/s</b></div><div><span>Direzione</span><b>${dir || '–'}</b></div><div><span>Ora</span><b>${fmtT(w.at)}</b></div></div>
+      <div class="small mute" style="margin-top:8px">Temperatura della pista ${trend}${w.rain || w.rainRecent ? ' · occhio alle gomme intermedie' : ''}.</div>`;
+  }
+  // radio: si aggiungono le nuove in cima senza ricreare quelle già presenti (un audio in ascolto non si interrompe)
+  function drawRadio() {
+    const M = mineSet(), sn = S.snap, list = $('#pwRadio');
+    const tc = M.team ? sn.cars.filter(c => c.team === M.team).map(c => c.code) : [];
+    const want = new Set([...M.drv, ...tc]);
+    const items = sn.radios.filter(r => r.code && want.has(r.code)).slice(-10).reverse();
+    $('#pwRadioSub').textContent = want.size ? `${items.length ? items.length + ' messaggi' : 'nessun messaggio'} dei piloti seguiti` : 'scegli una squadra o dei piloti';
+    const keep = new Set(items.map(r => r.url));
+    for (const li of [...list.children]) if (!keep.has(li.dataset.url)) li.remove();
+    let prev = null;
+    for (const r of items) {
+      let li = [...list.children].find(x => x.dataset.url === r.url);
+      if (!li) {
+        const car = sn.cars.find(c => c.code === r.code) || {};
+        li = document.createElement('li'); li.dataset.url = r.url;
+        li.innerHTML = `<div class="rhead"><span class="dot" style="background:${car.color || '#888'}"></span><b>${esc(r.code)}</b><span class="mono small dim">${fmtT(r.t)}</span></div><audio controls preload="none" src="${esc(r.url)}"></audio>`;
+      }
+      if (prev ? prev.nextSibling !== li : list.firstChild !== li) list.insertBefore(li, prev ? prev.nextSibling : list.firstChild);
+      prev = li;
+    }
+    if (!items.length && !list.children.length) list.innerHTML = '';
+  }
   function drawFanta() {
     const F = S.snap.fanta, box = $('#pwFanta');
     if (!F) { box.innerHTML = `<div class="card" style="grid-column:1/-1"><h3>Classifiche fanta live</h3><div class="mute small" style="margin-top:6px">Disponibili durante gara e sprint di un GP del calendario${S.snap.session.year < LG.season ? ' (o della gara di prova)' : ''}.</div></div>`; return; }

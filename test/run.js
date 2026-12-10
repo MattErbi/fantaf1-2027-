@@ -62,6 +62,8 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     assert.strictEqual(lin.status, 'DNF'); assert.ok(/ritirato al giro/.test(lin.note)); assert.strictEqual(bot.status, 'DNS');
     assert.ok(snap.cars.slice(-2).every(c => c.out), 'ritirati in fondo');
     const fl = snap.fanta.detail.LIN; assert.strictEqual(fl.st, 'dnf');
+    assert.ok(snap.weather && snap.weather.track > 20, 'meteo'); assert.strictEqual(snap.weather.rain, false);
+    assert.strictEqual(snap.radios.length, 3); assert.strictEqual(snap.radios[0].code, 'LAW');
   });
   await t('/api/live a metà gara: giro e mescola coerenti', async () => {
     const r = await get(`/api/live?session=${mock.RACE}&t=${new Date(mock.start + 10 * 90e3 + 5e3).toISOString()}`); assert.ok(r.j.lap >= 10 && r.j.lap <= 11, 'giro ' + r.j.lap);
@@ -89,7 +91,7 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   w.eval(js);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const txt = () => w.document.getElementById('app').textContent.replace(/\s+/g, ' ');
-  const pages = { '': 'Prossimo GP', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', classifica: 'Classifica', sviluppi: 'Consegna sviluppo', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', albo: 'Lotus Phoenix JPS', regolamento: 'Power unit', downloads: 'Regolamento FantaF1 2026', formazione: 'Schiera la formazione' };
+  const pages = { '': 'Prossimo GP', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', classifica: 'Classifica', sviluppi: 'Consegna sviluppo', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', albo: 'Lotus Phoenix JPS', regolamento: 'Power unit', downloads: 'Regolamento FantaF1 2026', formazione: 'Schiera la formazione', piloti: 'Scuderie', 'pilota/VER': 'Utilizzi per squadra', 'pilota/MER': 'Chi l\'ha schierato' };
   for (const [p, want] of Object.entries(pages)) await t('pagina #/' + p, async () => { w.location.hash = '#/' + p; await wait(400); assert.ok(txt().includes(want), txt().slice(0, 200)); assert.ok(!/Qualcosa non va/.test(txt()), txt().slice(0, 200)); });
   await t('formazione: contatore crediti e avvisi', async () => { w.location.hash = '#/formazione'; await wait(300); const d = w.document; d.getElementById('fP1').value = 'VER'; d.getElementById('fP1').dispatchEvent(new w.Event('change')); assert.ok(/\/ 62/.test(d.getElementById('fCred').textContent)); assert.ok(/Moltiplicatore previsto/.test(d.getElementById('fWarn').textContent)); });
   await t('pitwall: replay, torre tempi, squadra Imperium con gomme e strategia', async () => {
@@ -99,6 +101,8 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     const mine = d.getElementById('pwMine').textContent.replace(/\s+/g, ' ');
     assert.ok(/Lawson|LAW/.test(mine) && /Strategia/.test(mine) && /sost[ae] fatt/.test(mine), mine.slice(0, 300));
     assert.ok(/Gara fanta/.test(d.getElementById('pwFanta').textContent));
+    assert.ok(/Pista/.test(d.getElementById('pwWx').textContent), 'meteo');
+    assert.strictEqual(d.querySelectorAll('#pwRadio li').length, 3, 'radio di LAW, VER (Red Bull)'); const a1 = d.querySelector('#pwRadio audio'); await wait(3000); assert.strictEqual(d.querySelector('#pwRadio audio'), a1, 'audio non ricreato');
     assert.ok(d.querySelector('#pwSvg path'), 'tracciato disegnato'); await wait(400); assert.ok(d.querySelectorAll('#pwCars g').length >= 1, 'auto sul tracciato');
   });
   await t('pitwall: cambio squadra senza formazione → scelta manuale', async () => {

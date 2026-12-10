@@ -71,7 +71,7 @@ async function publicLeague() {
     return { ...t, points: S.mondiale[t.id] || 0, dev: dl, pu: C.pu, use: C.use, blocked: C.blocked, frozen: C.frozen, history };
   });
   const { lineups: _l, developments, ...rest } = L;
-  return { ...rest, lineups, developments: (developments || []).map(d => ({ team: d.team, date: d.date, singles: d.singles, pack: d.pack, cost: d.cost })), teams, computed: { mondiale: S.mondiale, days: S.days, last: S.last, next: S.next, values: S.valuesAt[nextN] || L.values, deadline: new Date(await deadline(L, L.calendar[nextN - 1])).toISOString() } };
+  return { ...rest, lineups, developments: (developments || []).map(d => ({ team: d.team, date: d.date, singles: d.singles, pack: d.pack, cost: d.cost })), teams, computed: { mondiale: S.mondiale, days: S.days, last: S.last, next: S.next, values: S.valuesAt[nextN] || L.values, valuesAt: Object.fromEntries(Object.keys(S.valuesAt).filter(n => +n <= nextN).map(n => [n, S.valuesAt[n]])), points: Object.fromEntries(Object.keys(S.points).map(n => [n, { drivers: S.points[n].drivers, teams: S.points[n].teams }])), deadline: new Date(await deadline(L, L.calendar[nextN - 1])).toISOString() } };
 }
 
 // ---------- pitwall: istantanea + Fanta live ----------
