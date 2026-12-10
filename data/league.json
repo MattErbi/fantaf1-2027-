@@ -1,0 +1,112 @@
+{
+  "season": 2027,
+  "name": "FantaF1 2027",
+  "admin_note": "Dati della lega. Formazioni e sviluppi si aggiungono dal sito; i risultati si calcolano da OpenF1.",
+  "rules": {
+    "cap": 62, "limD": 5, "limT": 4, "puFree": 3, "puMax": 5, "puCost": 4,
+    "val": [1, 1.01, 1.04, 1.08, 1.13, 1.20, 1.25],
+    "deg": [0, 0.01, 0.02, 0.03, 0.04, 0.06, 0.08, 0.10, 0.15, 0.25],
+    "mpts": [25, 18, 15, 12, 10, 8, 6, 4, 3, 2, 1],
+    "devCost": [4, 5.5, 7, 8.5, 10, 11.5],
+    "devWeeks": [2, 4, 5, 6, 7, 8],
+    "packs": [{"cost": 14, "weeks": 8}, {"cost": 18, "weeks": 12}, {"cost": 22, "weeks": 16}],
+    "budget": 100
+  },
+  "teams": [
+    {"id": 1, "name": "ST Scuderia", "short": "STS", "color": "#22c55e", "startComp": null},
+    {"id": 2, "name": "Fucsia Horses", "short": "FUC", "color": "#ff2fa0", "startComp": null},
+    {"id": 3, "name": "Active Crew", "short": "ACT", "color": "#00b8ff", "startComp": null},
+    {"id": 4, "name": "Scuderia San Rocco", "short": "SSR", "color": "#ffcc00", "startComp": null},
+    {"id": 5, "name": "Lotus Phoenix JPS", "short": "LPJ", "color": "#c9a227", "startComp": null},
+    {"id": 6, "name": "Moro GP", "short": "MOR", "color": "#8b5cf6", "startComp": null},
+    {"id": 7, "name": "Playboy Racing Team", "short": "PRT", "color": "#f472b6", "startComp": null},
+    {"id": 8, "name": "Boobs GP", "short": "BGP", "color": "#fb923c", "startComp": null},
+    {"id": 9, "name": "Imperium F1 Team", "short": "IMP", "color": "#e11d48", "startComp": "A"},
+    {"id": 10, "name": "Gotenham Team", "short": "GOT", "color": "#14b8a6", "startComp": null},
+    {"id": 11, "name": "Sculeria Bitonto", "short": "BIT", "color": "#94a3b8", "startComp": null}
+  ],
+  "f1teams": {
+    "MCL": {"name": "McLaren", "color": "#ff8000", "keys": ["mclaren"]},
+    "MER": {"name": "Mercedes", "color": "#27f4d2", "keys": ["mercedes"]},
+    "RBR": {"name": "Red Bull", "color": "#3671c6", "keys": ["red bull racing", "oracle red bull"]},
+    "FER": {"name": "Ferrari", "color": "#e8002d", "keys": ["ferrari"]},
+    "WIL": {"name": "Williams", "color": "#64c4ff", "keys": ["williams"]},
+    "RBU": {"name": "Racing Bulls", "color": "#6692ff", "keys": ["racing bulls", "visa cash app", "rb f1"]},
+    "AST": {"name": "Aston Martin", "color": "#229971", "keys": ["aston martin"]},
+    "HAA": {"name": "Haas", "color": "#b6babd", "keys": ["haas"]},
+    "AUD": {"name": "Audi", "color": "#ff2d00", "keys": ["audi", "sauber"]},
+    "ALP": {"name": "Alpine", "color": "#0093cc", "keys": ["alpine"]},
+    "CAD": {"name": "Cadillac", "color": "#c0a35a", "keys": ["cadillac"]}
+  },
+  "drivers": {
+    "VER": {"name": "Max Verstappen", "team": "RBR"}, "HAD": {"name": "Isack Hadjar", "team": "RBR"},
+    "NOR": {"name": "Lando Norris", "team": "MCL"}, "PIA": {"name": "Oscar Piastri", "team": "MCL"},
+    "RUS": {"name": "George Russell", "team": "MER"}, "ANT": {"name": "Kimi Antonelli", "team": "MER"},
+    "LEC": {"name": "Charles Leclerc", "team": "FER"}, "HAM": {"name": "Lewis Hamilton", "team": "FER"},
+    "ALB": {"name": "Alexander Albon", "team": "WIL"}, "SAI": {"name": "Carlos Sainz", "team": "WIL"},
+    "LAW": {"name": "Liam Lawson", "team": "RBU"}, "LIN": {"name": "Arvid Lindblad", "team": "RBU"},
+    "ALO": {"name": "Fernando Alonso", "team": "AST"}, "STR": {"name": "Lance Stroll", "team": "AST"},
+    "BEA": {"name": "Oliver Bearman", "team": "HAA"}, "OCO": {"name": "Esteban Ocon", "team": "HAA"},
+    "HUL": {"name": "Nico Hulkenberg", "team": "AUD"}, "BOR": {"name": "Gabriel Bortoleto", "team": "AUD"},
+    "GAS": {"name": "Pierre Gasly", "team": "ALP"}, "COL": {"name": "Franco Colapinto", "team": "ALP"},
+    "PER": {"name": "Sergio Perez", "team": "CAD"}, "BOT": {"name": "Valtteri Bottas", "team": "CAD"}
+  },
+  "values": {
+    "note": "Valori di partenza: fine 2026, da sostituire con quelli ufficiali 2027",
+    "drivers": {"VER": 31.7, "HAD": 22.9, "NOR": 28.1, "PIA": 25.7, "RUS": 28, "ANT": 31.1, "LEC": 26.2, "HAM": 26.4, "ALB": 7.9, "SAI": 10.9, "LAW": 20.3, "LIN": 14.4, "ALO": 6.7, "STR": 4.1, "BEA": 12.5, "OCO": 10.8, "HUL": 16.5, "BOR": 15, "GAS": 15.1, "COL": 14.3, "PER": 5.1, "BOT": 2.9},
+    "teams": {"MER": 27, "MCL": 25.7, "RBR": 25, "FER": 24.7, "RBU": 16.8, "AUD": 16.2, "ALP": 16.2, "WIL": 11.1, "HAA": 9.9, "AST": 7.6, "CAD": 4.8}
+  },
+  "calendar": [
+    {"n": 1, "code": "BAH", "name": "Bahrain", "date": "2027-03-14", "comp": "-", "sprint": true, "laps": 57},
+    {"n": 2, "code": "SAU", "name": "Arabia Saudita", "date": "2027-03-21", "comp": "-", "sprint": false, "laps": 50},
+    {"n": 3, "code": "AUS", "name": "Australia", "date": "2027-04-04", "comp": "-", "sprint": true, "laps": 58},
+    {"n": 4, "code": "JAP", "name": "Giappone", "date": "2027-04-11", "comp": "A", "assumed": true, "sprint": true, "laps": 53},
+    {"n": 5, "code": "CHN", "name": "Cina", "date": "2027-04-18", "comp": "M", "assumed": true, "sprint": false, "laps": 56},
+    {"n": 6, "code": "MIA", "name": "Miami", "date": "2027-05-02", "comp": "T", "sprint": false, "laps": 57},
+    {"n": 7, "code": "CAN", "name": "Canada", "date": "2027-05-23", "comp": "T", "sprint": true, "laps": 70},
+    {"n": 8, "code": "MON", "name": "Monaco", "date": "2027-06-06", "comp": "A", "sprint": true, "laps": 78},
+    {"n": 9, "code": "POR", "name": "Portogallo", "date": "2027-06-20", "comp": "A", "assumed": true, "sprint": false, "laps": 66},
+    {"n": 10, "code": "UK", "name": "Gran Bretagna", "date": "2027-07-04", "comp": "M", "sprint": true, "laps": 52},
+    {"n": 11, "code": "AUT", "name": "Austria", "date": "2027-07-11", "comp": "T", "sprint": false, "laps": 71},
+    {"n": 12, "code": "BEL", "name": "Belgio", "date": "2027-07-25", "comp": "M", "sprint": false, "laps": 44},
+    {"n": 13, "code": "HUN", "name": "Ungheria", "date": "2027-08-01", "comp": "A", "sprint": false, "laps": 70},
+    {"n": 14, "code": "ITA", "name": "Italia", "date": "2027-09-05", "comp": "M", "sprint": true, "laps": 53},
+    {"n": 15, "code": "MAD", "name": "Madrid", "date": "2027-09-12", "comp": "T", "sprint": false, "laps": 57},
+    {"n": 16, "code": "AZE", "name": "Baku", "date": "2027-09-26", "comp": "M", "sprint": false, "laps": 51},
+    {"n": 17, "code": "TUR", "name": "Turchia", "date": "2027-10-03", "comp": "A", "assumed": true, "sprint": false, "laps": 58},
+    {"n": 18, "code": "SGP", "name": "Singapore", "date": "2027-10-10", "comp": "A", "sprint": false, "laps": 62},
+    {"n": 19, "code": "TEX", "name": "Austin", "date": "2027-10-24", "comp": "T", "sprint": false, "laps": 56},
+    {"n": 20, "code": "MEX", "name": "Messico", "date": "2027-10-31", "comp": "A", "sprint": false, "laps": 71},
+    {"n": 21, "code": "BRA", "name": "San Paolo", "date": "2027-11-07", "comp": "M", "sprint": true, "laps": 71},
+    {"n": 22, "code": "LAS", "name": "Las Vegas", "date": "2027-11-20", "comp": "M", "sprint": false, "laps": 50},
+    {"n": 23, "code": "QAT", "name": "Qatar", "date": "2027-12-05", "comp": "T", "sprint": true, "laps": 57},
+    {"n": 24, "code": "ABU", "name": "Abu Dhabi", "date": "2027-12-12", "comp": "T", "sprint": true, "laps": 58}
+  ],
+  "devStart": "2027-03-01",
+  "lineups": {},
+  "developments": [],
+  "results": {},
+  "demo": {
+    "label": "Abu Dhabi 2026 (prova del pitwall)",
+    "date": "2026-12-06",
+    "laps": 58,
+    "lineups": {
+      "9": {"p1": "LAW", "p2": "LIN", "t": "RBR", "mult": 1.0},
+      "5": {"p1": "PIA", "p2": "ALB", "t": "MCL", "mult": 1.0}
+    }
+  },
+  "albo": [
+    {"year": 2020, "winner": "Scuderia San Rocco"},
+    {"year": 2021, "winner": "Moro GP"},
+    {"year": 2022, "winner": "Scuderia San Rocco"},
+    {"year": 2023, "winner": "Lotus J.P.Special", "note": "Piloti: Lotus J.P.Special · Costruttori: Trenteam"},
+    {"year": 2024, "winner": "Playboy Racing Team"},
+    {"year": 2025, "winner": "ST Scuderia"},
+    {"year": 2026, "winner": "Lotus Phoenix JPS", "note": "310 punti, Imperium F1 Team 2º a 307: deciso all'ultima gara"}
+  ],
+  "downloads": [
+    {"group": "Regolamento", "name": "Regolamento FantaF1 2026", "url": "https://fantalion.it/2026/documenti/Regolamento2026.pdf"},
+    {"group": "Archivio 2026", "name": "Utilizzo piloti, team e PU (sett. 41)", "url": "https://fantalion.it/2026/downloads/UT-PIL-MOT.pdf"},
+    {"group": "Archivio 2026", "name": "Risultati 2026, file per GP", "url": "https://fantalion.it/2026/php/downloads.php"}
+  ]
+}

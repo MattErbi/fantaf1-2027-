@@ -1,0 +1,11 @@
+{
+  "name": "fantaf1-2027",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sito della lega FantaF1 2027 con pitwall e live timing (OpenF1)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test/run.js" },
+  "engines": { "node": ">=20" },
+  "devDependencies": { "jsdom": "^24.0.0" },
+  "license": "UNLICENSED"
+}

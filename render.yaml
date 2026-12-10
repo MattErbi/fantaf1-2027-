@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: fantaf1-2027
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: "echo nessuna build"
+    startCommand: "node server.js"
+    healthCheckPath: /api/health
+    envVars:
+      - key: GITHUB_REPO
+        value: MattErbi/fantaf1-2027-
+      - key: ADMIN_KEY
+        sync: false
+      - key: TEAM_PINS
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false

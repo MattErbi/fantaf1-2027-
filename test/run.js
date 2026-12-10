@@ -1,0 +1,109 @@
+'use strict';
+// Test: logica della lega, server con OpenF1 finto, pagine nel browser simulato.
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const tmp = path.join(os.tmpdir(), 'league-test.json');
+fs.copyFileSync(path.join(__dirname, '..', 'data', 'league.json'), tmp);
+process.env.DATA_FILE = tmp; process.env.ADMIN_KEY = 'adm-key-123'; process.env.TEAM_PINS = '{"9":"4321"}';
+const mock = require('./mock');
+const f1 = require('../lib/f1'); f1.setFetch(mock.fakeFetch);
+const lg = require('../lib/league');
+const store = require('../lib/store');
+const { server } = require('../server');
+let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++; console.log('  ✓', name); }).catch(e => { console.log('  ✗', name, '\n   ', e.stack.split('\n').slice(0, 3).join('\n    ')); process.exitCode = 1; });
+
+(async () => {
+  const L = store.get();
+  console.log('Logica della lega');
+  await t('punti base: pole, vittoria, sorpassi, DNS', () => {
+    const b = lg.basePoints({ quali: ['A', 'B', 'C'], grid: [], race: [{ c: 'B', st: 'ok' }, { c: 'A', st: 'ok' }, { c: 'C', st: 'dns' }] }, { A: 1, B: 1, C: 1 });
+    assert.strictEqual(b.pts.A, 50 + 97); assert.strictEqual(b.pts.B, 48 + 100 + 3); assert.strictEqual(b.pts.C, 46);
+  });
+  await t('punti scuderia: due vetture', () => { const tp = lg.teamPoints({ quali: ['A', 'B'], race: [{ c: 'A' }, { c: 'B' }] }, { X: ['A', 'B'] }); assert.strictEqual(tp.X, 30 + 29 + 60 + 58); });
+  await t('valori: formula con limite ±2', () => { const v = lg.updateValues({ drivers: { A: 10, B: 30 }, teams: {} }, { pts: { A: 200, B: 10 }, tp: {} }); assert.strictEqual(v.drivers.A, 12); assert.strictEqual(v.drivers.B, 30.6); });
+  await t('sviluppi: telaio livello 1 attivo dopo 2 settimane', () => {
+    const L2 = { ...L, developments: [{ team: 9, date: '2027-02-26', singles: [{ c: 'T', lvl: 1 }], pack: 0 }] };
+    assert.deepStrictEqual(lg.devLevels(L2, 9, 3), { M: 0, A: 1, T: 1 }); assert.strictEqual(lg.devLevels(L2, 9, 2).T, 0);
+  });
+  await t('contratti: blocco dopo fine contratto e uso PU', () => {
+    const L2 = { ...L, lineups: { 1: { 9: { p1: 'LAW', p2: 'LIN', t: 'RBR', c1: 1, c2: 2, ct: 1, pu: 1 } }, 2: { 9: { p1: 'VER', p2: 'LIN', t: 'MCL', c1: 1, c2: 2, ct: 1, pu: 2 } } } };
+    const C = lg.contracts(L2, 9, 3); assert.ok(C.blocked.includes('LIN')); assert.ok(C.blocked.includes('VER')); assert.strictEqual(C.pu[1], 1);
+    const C2 = lg.contracts(L2, 9, 2); assert.ok(C2.blocked.includes('LAW')); assert.strictEqual(C2.frozen.LIN, null);
+  });
+  await t('moltiplicatore: sviluppo meno degrado PU', () => {
+    const L2 = { ...L, lineups: { 4: { 9: { p1: 'A', p2: 'B', t: 'RBR', pu: 1 } }, 5: { 9: { pu: 1 } } } };
+    const m = lg.multiplier(L2, 5, 9, { pu: 1 }); assert.strictEqual(m.deg, 0.01);
+  });
+  await t('strategia: una sosta fatta, gomme dure fino in fondo', () => {
+    const a = f1.analyse(1, { laps: [{ driver_number: 1, lap_number: 30, lap_duration: 90 }], stints: [{ driver_number: 1, stint_number: 1, compound: 'MEDIUM', lap_start: 1, lap_end: 20 }, { driver_number: 1, stint_number: 2, compound: 'HARD', lap_start: 21, tyre_age_at_start: 0 }], pits: [{ driver_number: 1, lap_number: 20 }] }, 30, 58);
+    assert.strictEqual(a.stops, 1); assert.strictEqual(a.plan, 1); assert.strictEqual(a.compound, 'HARD');
+  });
+  await t('strategia: con le medie al giro 25 di 58 servono ancora soste', () => {
+    const a = f1.analyse(1, { laps: [], stints: [{ driver_number: 1, stint_number: 1, compound: 'MEDIUM', lap_start: 1, tyre_age_at_start: 0 }], pits: [] }, 25, 58);
+    assert.ok(a.plan >= 1);
+  });
+
+  console.log('Server');
+  await new Promise(r => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const get = async p => { const r = await fetch(base + p); return { s: r.status, j: await r.json().catch(() => null) }; };
+  const post = async (p, b) => { const r = await fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return { s: r.status, j: await r.json() }; };
+  await t('/api/health', async () => { const r = await get('/api/health'); assert.strictEqual(r.s, 200); });
+  await t('/api/league: 11 squadre, prossimo GP 1, valori', async () => { const r = await get('/api/league'); assert.strictEqual(r.j.teams.length, 11); assert.strictEqual(r.j.computed.next, 1); assert.ok(r.j.computed.values.drivers.VER); assert.ok(r.j.computed.deadline); });
+  await t('/api/sessions trova la gara 2026', async () => { const r = await get('/api/sessions'); assert.ok(r.j.some(s => s.key === mock.RACE)); });
+  let snap;
+  await t('/api/live a fine gara: ordine, gomme, soste, fanta demo', async () => {
+    const r = await get(`/api/live?session=${mock.RACE}&t=${new Date(mock.end).toISOString()}`); assert.strictEqual(r.s, 200, JSON.stringify(r.j)); snap = r.j;
+    assert.strictEqual(snap.cars[0].code, 'ANT'); assert.ok(snap.cars.find(c => c.code === 'LAW').compound);
+    assert.ok(snap.fanta, 'fanta presente'); assert.ok(snap.demo); const imp = snap.fanta.day.find(x => x.team === 9); assert.ok(imp.score > 0);
+    assert.strictEqual(snap.lineups[9].p1, 'LAW'); assert.ok(snap.fanta.mondiale.length === 11);
+    const v = snap.cars.find(c => c.code === 'VER'); assert.ok(v.pace > 85 && v.pace < 95, 'passo ' + v.pace); assert.ok(v.stops >= 1);
+    assert.strictEqual(snap.flag, 'VSC');
+  });
+  await t('/api/live a metà gara: giro e mescola coerenti', async () => {
+    const r = await get(`/api/live?session=${mock.RACE}&t=${new Date(mock.start + 10 * 90e3 + 5e3).toISOString()}`); assert.ok(r.j.lap >= 10 && r.j.lap <= 11, 'giro ' + r.j.lap);
+    const c = r.j.cars.find(x => x.code === 'PIA'); assert.strictEqual(c.compound, 'MEDIUM'); assert.strictEqual(c.stops, 0); assert.ok(c.plan >= 1);
+  });
+  await t('/api/track: contorno del tracciato', async () => { const r = await get('/api/track?session=' + mock.RACE); assert.ok(r.j.points.length > 60, 'punti ' + r.j.points.length); });
+  await t('/api/frames: un minuto di posizioni', async () => { const r = await get(`/api/frames?session=${mock.RACE}&t=${new Date(mock.start + 125e3).toISOString()}`); const k = Object.keys(r.j.frames); assert.ok(k.length >= 20); });
+  await t('formazione: PIN sbagliato rifiutato', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '0000', p1: 'VER', p2: 'NOR', t: 'RBR', pu: 1 }); assert.strictEqual(r.s, 403); });
+  await t('formazione: consegna con PIN, avviso tetto crediti', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '4321', p1: 'VER', p2: 'ANT', t: 'MER', pu: 1, hidden: true }); assert.strictEqual(r.s, 200, JSON.stringify(r.j)); assert.ok(r.j.warn.some(w => /tetto/.test(w))); });
+  await t('formazione invisibile nascosta nella vista pubblica', async () => { const r = await get('/api/league'); assert.strictEqual(r.j.lineups[1][9].hidden, true); assert.strictEqual(r.j.lineups[1][9].p1, undefined); });
+  await t('formazione: pilota non valido', async () => { const r = await post('/api/lineup', { gp: 1, team: 9, pin: '4321', p1: 'XXX', p2: 'ANT', t: 'MER' }); assert.strictEqual(r.s, 400); });
+  await t('sviluppo consegnato e costo', async () => { const r = await post('/api/dev', { team: 9, pin: 'adm-key-123', singles: [{ c: 'T', lvl: 1 }, { c: 'M', lvl: 2 }] }); assert.strictEqual(r.j.cost, 9.5); });
+  await t('export CSV', async () => { const r = await fetch(base + '/api/export.csv'); assert.strictEqual(r.status, 200); assert.ok((await r.text()).includes('GP;Squadra')); });
+  await t('file statici e niente path traversal', async () => { let r = await fetch(base + '/'); assert.ok((await r.text()).includes('FantaF1 2027')); r = await fetch(base + '/..%2fserver.js'); assert.notStrictEqual(r.status, 200); });
+
+  console.log('Pagine (browser simulato)');
+  const { JSDOM } = require(process.env.JSDOM_PATH || 'jsdom');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').replace('<script src="/app.js"></script>', '');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const dom = new JSDOM(html, { url: base + '/#/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window, errs = [];
+  w.fetch = (u, o) => fetch(new URL(u, base).href, o); w.scrollTo = () => {}; w.console.error = (...a) => errs.push(a.join(' '));
+  w.addEventListener('error', e => errs.push(e.message));
+  w.eval(js);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const txt = () => w.document.getElementById('app').textContent.replace(/\s+/g, ' ');
+  const pages = { '': 'Prossimo GP', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', classifica: 'Classifica', sviluppi: 'Consegna sviluppo', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', albo: 'Lotus Phoenix JPS', regolamento: 'Power unit', downloads: 'Regolamento FantaF1 2026', formazione: 'Schiera la formazione' };
+  for (const [p, want] of Object.entries(pages)) await t('pagina #/' + p, async () => { w.location.hash = '#/' + p; await wait(400); assert.ok(txt().includes(want), txt().slice(0, 200)); assert.ok(!/Qualcosa non va/.test(txt()), txt().slice(0, 200)); });
+  await t('formazione: contatore crediti e avvisi', async () => { w.location.hash = '#/formazione'; await wait(300); const d = w.document; d.getElementById('fP1').value = 'VER'; d.getElementById('fP1').dispatchEvent(new w.Event('change')); assert.ok(/\/ 62/.test(d.getElementById('fCred').textContent)); assert.ok(/Moltiplicatore previsto/.test(d.getElementById('fWarn').textContent)); });
+  await t('pitwall: replay, torre tempi, squadra Imperium con gomme e strategia', async () => {
+    w.location.hash = '#/pitwall?team=9'; await wait(1800);
+    const d = w.document, tower = d.getElementById('pwTower').textContent;
+    assert.ok(/ANT/.test(tower) && /Passo/.test(tower), tower.slice(0, 120));
+    const mine = d.getElementById('pwMine').textContent.replace(/\s+/g, ' ');
+    assert.ok(/Lawson|LAW/.test(mine) && /Strategia/.test(mine) && /sost[ae] fatt/.test(mine), mine.slice(0, 300));
+    assert.ok(/Gara fanta/.test(d.getElementById('pwFanta').textContent));
+    assert.ok(d.querySelector('#pwSvg path'), 'tracciato disegnato'); await wait(400); assert.ok(d.querySelectorAll('#pwCars g').length >= 1, 'auto sul tracciato');
+  });
+  await t('pitwall: cambio squadra senza formazione → scelta manuale', async () => {
+    const d = w.document; d.querySelector('[data-team="2"]').click(); await wait(100);
+    assert.ok(/scegli chi seguire/.test(d.getElementById('pwMine').textContent));
+    const s = d.getElementById('pwMp1'); s.value = 'VER'; s.dispatchEvent(new w.Event('change')); await wait(50);
+    assert.ok(/VER Driver/.test(d.getElementById('pwMine').textContent));
+  });
+  await t('pitwall: play del replay avanza', async () => { const d = w.document; d.querySelector('[data-team="9"]').click(); const r = d.getElementById('pwRange'); r.value = '100'; r.dispatchEvent(new w.Event('input')); d.getElementById('pwPlay').click(); await wait(1200); assert.ok(+d.getElementById('pwRange').value >= 100); d.getElementById('pwPlay').click(); });
+  await t('nessun errore JavaScript nelle pagine', () => { assert.deepStrictEqual(errs, []); });
+  console.log(`\n${ok} test superati${process.exitCode ? ', alcuni falliti' : ''} · chiamate OpenF1 finte: ${mock.calls()}`);
+  server.close(); w.close(); setTimeout(() => process.exit(process.exitCode || 0), 100);
+})();
