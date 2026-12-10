@@ -38,7 +38,7 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     assert.strictEqual(a.stops, 1); assert.strictEqual(a.plan, 1); assert.strictEqual(a.compound, 'HARD');
   });
   await t('strategia: con le medie al giro 25 di 58 servono ancora soste', () => {
-    const a = f1.analyse(1, { laps: [], stints: [{ driver_number: 1, stint_number: 1, compound: 'MEDIUM', lap_start: 1, tyre_age_at_start: 0 }], pits: [] }, 25, 58);
+    const a = f1.analyse(1, { laps: [{ driver_number: 1, lap_number: 25, lap_duration: 90 }], stints: [{ driver_number: 1, stint_number: 1, compound: 'MEDIUM', lap_start: 1, tyre_age_at_start: 0 }], pits: [] }, 25, 58);
     assert.ok(a.plan >= 1);
   });
 
@@ -58,9 +58,14 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     assert.strictEqual(snap.lineups[9].p1, 'LAW'); assert.ok(snap.fanta.mondiale.length === 11);
     const v = snap.cars.find(c => c.code === 'VER'); assert.ok(v.pace > 85 && v.pace < 95, 'passo ' + v.pace); assert.ok(v.stops >= 1);
     assert.strictEqual(snap.flag, 'VSC');
+    const lin = snap.cars.find(c => c.code === 'LIN'), bot = snap.cars.find(c => c.code === 'BOT');
+    assert.strictEqual(lin.status, 'DNF'); assert.ok(/ritirato al giro/.test(lin.note)); assert.strictEqual(bot.status, 'DNS');
+    assert.ok(snap.cars.slice(-2).every(c => c.out), 'ritirati in fondo');
+    const fl = snap.fanta.detail.LIN; assert.strictEqual(fl.st, 'dnf');
   });
   await t('/api/live a metà gara: giro e mescola coerenti', async () => {
     const r = await get(`/api/live?session=${mock.RACE}&t=${new Date(mock.start + 10 * 90e3 + 5e3).toISOString()}`); assert.ok(r.j.lap >= 10 && r.j.lap <= 11, 'giro ' + r.j.lap);
+    assert.ok(!r.j.cars.find(x => x.code === 'LIN').out, 'LIN ancora in gara al giro 10');
     const c = r.j.cars.find(x => x.code === 'PIA'); assert.strictEqual(c.compound, 'MEDIUM'); assert.strictEqual(c.stops, 0); assert.ok(c.plan >= 1);
   });
   await t('/api/track: contorno del tracciato', async () => { const r = await get('/api/track?session=' + mock.RACE); assert.ok(r.j.points.length > 60, 'punti ' + r.j.points.length); });
@@ -101,6 +106,16 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     assert.ok(/scegli chi seguire/.test(d.getElementById('pwMine').textContent));
     const s = d.getElementById('pwMp1'); s.value = 'VER'; s.dispatchEvent(new w.Event('change')); await wait(50);
     assert.ok(/VER Driver/.test(d.getElementById('pwMine').textContent));
+  });
+  await t('pitwall: la tendina non viene ricreata dagli aggiornamenti', async () => {
+    const d = w.document; const s1 = d.getElementById('pwMp2'); await wait(3200); assert.strictEqual(d.getElementById('pwMp2'), s1);
+  });
+  await t('menu a tre lineette: apre e chiude', async () => {
+    const d = w.document, b = d.getElementById('burger'), n = d.getElementById('nav');
+    b.click(); assert.ok(n.classList.contains('open')); assert.strictEqual(b.getAttribute('aria-expanded'), 'true');
+    n.querySelector('a[href="#/albo"]').click(); await wait(150); assert.ok(!n.classList.contains('open'));
+    b.click(); d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' })); assert.ok(!n.classList.contains('open'));
+    w.location.hash = '#/pitwall?team=9'; await wait(2500); if (!d.querySelector('[data-team="9"]')) console.log('DBG', w.location.hash, txt().slice(0, 200));
   });
   await t('pitwall: play del replay avanza', async () => { const d = w.document; d.querySelector('[data-team="9"]').click(); const r = d.getElementById('pwRange'); r.value = '100'; r.dispatchEvent(new w.Event('input')); d.getElementById('pwPlay').click(); await wait(1200); assert.ok(+d.getElementById('pwRange').value >= 100); d.getElementById('pwPlay').click(); });
   await t('nessun errore JavaScript nelle pagine', () => { assert.deepStrictEqual(errs, []); });

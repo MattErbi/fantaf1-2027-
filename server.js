@@ -87,7 +87,7 @@ async function live(sessionKey, t) {
   if (isRace && (gp || demo)) {
     let quali = [], grid = [];
     try { const r = await f1.gpResults(L, snap.session.start.slice(0, 10)); if (r) { quali = r.quali; grid = r.grid; } } catch { /* nessuna qualifica */ }
-    const race = snap.cars.filter(c => c.pos).map(c => ({ c: c.code, st: 'ok' }));
+    const race = snap.cars.filter(c => c.pos && !c.out).map(c => ({ c: c.code, st: 'ok' })).concat(snap.cars.filter(c => c.out).map(c => ({ c: c.code, st: c.status === 'DNF' ? 'dnf' : c.status.toLowerCase() })));
     const res = { quali, grid, race, teamOf: snap.teamOf };
     const day = lg.scoreDay(L, gp ? gp.n : 0, res, { lineups, noContracts: !gp, mult: gp ? undefined : (id, l) => ({ mult: +(l.mult || 1) }) });
     const before = {}; for (const tm of L.teams) before[tm.id] = 0;
@@ -228,7 +228,7 @@ if (require.main === module) {
         const lv = await live(race.session_key, race.date_end);
         const fr = await f1.frames(race.session_key, new Date(Date.parse(race.date_start) + 20 * 60e3).toISOString());
         const me = lv.cars.find(c => c.code === 'LAW') || lv.cars[0];
-        console.log(`[selftest] fanta ${lv.fanta ? lv.fanta.day.filter(r => r.score != null).map(r => r.name + ' ' + r.score).join(', ') : 'assente'} · qualifica ${lv.fanta && lv.fanta.detail ? Object.values(lv.fanta.detail).filter(d => d.q).length : 0} piloti · ${me.code}: ${me.stops} soste, strategia ${me.plan}, passo ${me.pace && me.pace.toFixed(3)}, stint ${me.stints.map(s => s.c).join('>')} · fotogrammi ${Object.keys(fr.frames).length} auto · bandiera ${lv.flag}`);
+        console.log(`[selftest] fanta ${lv.fanta ? lv.fanta.day.filter(r => r.score != null).map(r => r.name + ' ' + r.score).join(', ') : 'assente'} · qualifica ${lv.fanta && lv.fanta.detail ? Object.values(lv.fanta.detail).filter(d => d.q).length : 0} piloti · ${me.code}: ${me.stops} soste, strategia ${me.plan}, passo ${me.pace && me.pace.toFixed(3)}, stint ${me.stints.map(s => s.c).join('>')} · fotogrammi ${Object.keys(fr.frames).length} auto · bandiera ${lv.flag} · fuori: ${lv.cars.filter(c => c.out).map(c => c.code + ' ' + c.status + ' (' + c.note + ')').join(', ') || 'nessuno'}`);
       } catch (e) { console.log('[selftest] errore', e.message); }
     })();
   }));

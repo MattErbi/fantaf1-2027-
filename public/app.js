@@ -48,6 +48,12 @@ async function route() {
   window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
+const burger = $('#burger'), nav = $('#nav');
+const menu = open => { nav.classList.toggle('open', open); burger.setAttribute('aria-expanded', open); burger.setAttribute('aria-label', open ? 'Chiudi il menu' : 'Apri il menu'); };
+burger.onclick = e => { e.stopPropagation(); menu(!nav.classList.contains('open')); };
+nav.onclick = e => { if (e.target.closest('a')) menu(false); };
+document.addEventListener('click', e => { if (nav.classList.contains('open') && !e.target.closest('#nav')) menu(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && nav.classList.contains('open')) { menu(false); burger.focus(); } });
 
 // ---------- HOME ----------
 function countdownHTML(target) { return `<div class="count" data-cd="${esc(target)}">${['g', 'o', 'm', 's'].map(k => `<div><b data-k="${k}">--</b><span>${{ g: 'giorni', o: 'ore', m: 'min', s: 'sec' }[k]}</span></div>`).join('')}</div>`; }
@@ -276,7 +282,7 @@ async function pitwall(_, q) {
     <div>
       <div class="trackbox"><svg id="pwSvg" viewBox="0 0 1000 690" role="img" aria-label="Tracciato con le auto"></svg><div class="hud" id="pwHud"></div></div>
       <div class="scrub" id="pwScrub" hidden><button class="btn" id="pwPlay" aria-label="Play">▶</button><input type="range" id="pwRange" min="0" max="1000" value="1000" aria-label="Momento della sessione"><select id="pwSpeed" style="width:auto"><option value="1">×1</option><option value="4">×4</option><option value="8" selected>×8</option><option value="16">×16</option><option value="32">×32</option></select><span class="mono small" id="pwClock"></span></div>
-      <div id="pwMine" class="sec"></div>
+      <div id="pwMine" class="sec"><div id="pwPick"></div><div id="pwCards"></div></div>
     </div>
     <div>
       <div class="card tower" id="pwTower"><div class="empty"><span class="spin"></span> Carico i dati della sessione da OpenF1…</div></div>
@@ -375,6 +381,7 @@ async function pitwall(_, q) {
     const cars = S.snap.cars.slice().sort((a, b) => (M.drv.has(a.code) ? 1 : 0) - (M.drv.has(b.code) ? 1 : 0));
     let html = '';
     for (const c of cars) {
+      if (c.out) continue;
       const p = carXY(c); if (!p) continue;
       const mine = M.drv.has(c.code), con = M.team && c.team === M.team;
       html += `<g transform="translate(${p[0].toFixed(1)},${p[1].toFixed(1)})">${mine ? `<circle r="17" fill="none" stroke="${tc}" stroke-width="3"/>` : con ? `<circle r="14" fill="none" stroke="${tc}" stroke-width="2" stroke-dasharray="3 3"/>` : ''}<circle r="${mine ? 10 : 7}" fill="${c.color || '#888'}" stroke="#0a0c11" stroke-width="2"/>${mine || con || (c.pos && c.pos <= 3) ? `<text x="${mine ? 20 : 15}" y="5" fill="#fff" font-size="${mine ? 17 : 13}" font-weight="800" paint-order="stroke" stroke="#0a0c11" stroke-width="4">${esc(c.code)}</text>` : ''}</g>`;
@@ -390,7 +397,7 @@ async function pitwall(_, q) {
     const M = mineSet();
     const flag = sn.flag ? `<span class="flag ${esc(sn.flag)}">${esc(sn.flag === 'SC' ? 'SAFETY CAR' : sn.flag)}</span>` : '';
     $('#pwHud').innerHTML = `<span class="chip">${esc(sn.session.country)} · ${esc(sn.session.name)}</span>${sn.lap ? `<span class="chip mono">Giro ${sn.lap}${sn.totalLaps ? '/' + sn.totalLaps : ''}</span>` : ''}${flag}${S.err ? '<span class="chip warn">dati in ritardo</span>' : ''}`;
-    $('#pwTower').innerHTML = `<table><thead><tr><th>Pos</th><th>Pilota</th><th class="r">Distacco</th><th class="c">Gomma</th><th class="r">Soste</th><th class="r">Passo</th></tr></thead><tbody>${sn.cars.map(c => `<tr class="${M.drv.has(c.code) || (M.team && c.team === M.team) ? 'sel' : ''}"><td class="mono">${c.out ? '<span class="bad small">RIT</span>' : c.pos || '–'}</td><td><span class="code"><span class="dot" style="background:${c.color || '#888'}"></span>${esc(c.code)}${M.drv.has(c.code) ? ' <span style="color:' + team(S.team).color + '">●</span>' : ''}</span></td><td class="r mono small">${c.pos === 1 ? 'Leader' : c.gap == null ? '' : typeof c.gap === 'number' ? '+' + nf(c.gap, 1) : esc(c.gap)}</td><td class="c">${tyre(c.compound)}<span class="small dim mono"> ${c.tyreAge ?? ''}</span></td><td class="r mono">${c.stops}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('')}</tbody></table>`;
+    $('#pwTower').innerHTML = `<table><thead><tr><th>Pos</th><th>Pilota</th><th class="r">Distacco</th><th class="c">Gomma</th><th class="r">Soste</th><th class="r">Passo</th></tr></thead><tbody>${sn.cars.map(c => `<tr class="${M.drv.has(c.code) || (M.team && c.team === M.team) ? 'sel' : ''}"><td class="mono">${c.out ? `<span class="bad small">${esc(c.status)}</span>` : c.pos || '–'}</td><td><span class="code"><span class="dot" style="background:${c.color || '#888'}"></span>${esc(c.code)}${M.drv.has(c.code) ? ' <span style="color:' + team(S.team).color + '">●</span>' : ''}</span></td><td class="r mono small">${c.out ? `<span class="bad">${esc(c.note)}</span>` : c.pos === 1 ? 'Leader' : c.gap == null ? '' : typeof c.gap === 'number' ? '+' + nf(c.gap, 1) : esc(c.gap)}</td><td class="c">${tyre(c.compound)}<span class="small dim mono"> ${c.tyreAge ?? ''}</span></td><td class="r mono">${c.stops}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('')}</tbody></table>`;
     $('#pwMsgs').innerHTML = sn.msgs.length ? sn.msgs.map(m => `<li><span class="mono dim small">${m.lap ? 'G' + m.lap : fmtT(m.t)}</span> ${esc(m.msg)}</li>`).join('') : '<li class="mute">Nessun messaggio</li>';
     drawMine(); drawFanta();
     $('#pwNote').innerHTML = `Dati OpenF1${S.live ? ' in tempo reale' : ', replay della sessione'}. Strategia e passo sono stime: passo = media degli ultimi 5 giri puliti; soste previste dalla vita tipica delle mescole (S≈20, M≈30, H≈40 giri). ${sn.demo ? `<b>Prova del pitwall:</b> ${esc(sn.demo)}, con le formazioni note.` : ''}`;
@@ -401,7 +408,7 @@ async function pitwall(_, q) {
     const bar = c.stints.map(s => { const to = s.to || S.snap.lap || s.from; const w = Math.max(1, (to - s.from + 1) / tl * 100); return `<i style="width:${w}%;background:${TCOL[s.c] || 'var(--dim)'}" title="${esc(s.c)} giri ${s.from}-${to}"></i>`; }).join('');
     const det = S.snap.fanta && S.snap.fanta.detail && S.snap.fanta.detail[c.code];
     return `<div class="card carcard" style="--cc:${c.color || '#888'}">
-      <div class="head" style="margin-bottom:4px"><div><div class="small mute">${esc(label)} · ${esc(c.teamName || '')}</div><h3 style="font-size:22px">${esc(c.name)}</h3></div><div class="big">${c.out ? '<span class="bad" style="font-size:22px">RIT</span>' : 'P' + (c.pos || '–')}</div></div>
+      <div class="head" style="margin-bottom:4px"><div><div class="small mute">${esc(label)} · ${esc(c.teamName || '')}</div><h3 style="font-size:22px">${esc(c.name)}</h3></div><div class="big">${c.out ? `<span class="bad" style="font-size:26px">${esc(c.status)}</span>` : 'P' + (c.pos || '–')}</div></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${tyre(c.compound)} <b>${esc(c.compound || 'Gomma sconosciuta')}</b><span class="mute small">${c.tyreAge != null ? c.tyreAge + ' giri' : ''}</span><span class="chip">${c.stops} ${c.stops === 1 ? 'sosta fatta' : 'soste fatte'}</span>${c.plan != null && !c.out ? `<span class="chip" style="border-color:var(--red)">Strategia: ${c.plan} ${c.plan === 1 ? 'sosta' : 'soste'}</span>` : ''}</div>
       ${c.note ? `<div class="small mute" style="margin-top:6px">${esc(c.note)}</div>` : ''}
       <div class="stintbar">${bar}</div>
@@ -410,21 +417,30 @@ async function pitwall(_, q) {
   }
   function drawMine() {
     const sn = S.snap, t = team(S.team), L = sn.lineups[S.team];
-    const box = $('#pwMine');
-    if (L && L.hidden) { box.innerHTML = `<div class="card"><h3>${esc(t.name)}</h3><div class="mute" style="margin-top:6px">🔒 Formazione invisibile fino all'inizio delle qualifiche</div></div>`; return; }
+    // la parte con le tendine si ridisegna solo quando cambia squadra, sessione o formazione:
+    // così una tendina aperta non si chiude a ogni aggiornamento dei tempi
+    const key = JSON.stringify([S.team, S.sess.key, L || null, sn.cars.map(c => c.code).join()]);
+    if (S.pickKey !== key) {
+      S.pickKey = key;
+      if (L && L.hidden) $('#pwPick').innerHTML = `<div class="card"><h3>${esc(t.name)}</h3><div class="mute" style="margin-top:6px">🔒 Formazione invisibile fino all'inizio delle qualifiche</div></div>`;
+      else {
+        const l = L || S.manual;
+        $('#pwPick').innerHTML = `<div class="card" style="margin-bottom:12px"><div class="head" style="margin-bottom:8px"><h3>${esc(t.name)}</h3><span class="small mute">${L ? `Formazione del GP${sn.demo ? ' (prova)' : ''}` : 'Nessuna formazione per questa sessione: scegli chi seguire'}</span></div>
+          ${L ? `<div style="font:900 22px/1.2 var(--font)">${esc(lastName(L.p1))} · ${esc(lastName(L.p2))} · ${esc(f1t(L.t).name)}${L.pu ? ` <span class="chip">PU ${L.pu}</span>` : ''}</div>` : `<div class="grid g3" style="gap:8px">${['p1', 'p2', 't'].map((k, i) => `<div><label for="pwM${k}">${['Pilota 1', 'Pilota 2', 'Scuderia'][i]}</label><select id="pwM${k}"><option value="">—</option>${(k === 't' ? Object.keys(LG.f1teams).map(c => `<option value="${c}" ${l && l.t === c ? 'selected' : ''}>${esc(f1t(c).name)}</option>`) : sn.cars.map(c => `<option value="${esc(c.code)}" ${l && l[k] === c.code ? 'selected' : ''}>${esc(c.name)}</option>`)).join('')}</select></div>`).join('')}</div>`}</div>`;
+        bindManual();
+      }
+    }
+    if (L && L.hidden) { $('#pwCards').innerHTML = ''; return; }
     const l = L || S.manual;
-    const picker = `<div class="card" style="margin-bottom:12px"><div class="head" style="margin-bottom:8px"><h3>${esc(t.name)}</h3><span class="small mute">${L ? `Formazione del GP${sn.demo ? ' (prova)' : ''}` : 'Nessuna formazione per questa sessione: scegli chi seguire'}</span></div>
-      ${L ? `<div style="font:900 22px/1.2 var(--font)">${esc(lastName(L.p1))} · ${esc(lastName(L.p2))} · ${esc(f1t(L.t).name)}${L.pu ? ` <span class="chip">PU ${L.pu}</span>` : ''}</div>` : `<div class="grid g3" style="gap:8px">${['p1', 'p2', 't'].map((k, i) => `<div><label for="pwM${k}">${['Pilota 1', 'Pilota 2', 'Scuderia'][i]}</label><select id="pwM${k}" ${L ? 'disabled' : ''}><option value="">—</option>${(k === 't' ? Object.keys(LG.f1teams).map(c => `<option value="${c}" ${l && l.t === c ? 'selected' : ''}>${esc(f1t(c).name)}</option>`) : sn.cars.map(c => `<option value="${esc(c.code)}" ${l && l[k] === c.code ? 'selected' : ''}>${esc(c.name)}</option>`)).join('')}</select></div>`).join('')}</div>`}</div>`;
-    if (!l) { box.innerHTML = picker; bindManual(); return; }
-    const by = c => sn.cars.find(x => x.code === c);
-    const tcars = sn.cars.filter(x => x.team === l.t);
-    const tp = sn.fanta && sn.fanta.tp ? sn.fanta.tp[l.t] : null;
-    box.innerHTML = picker + `<div class="grid g2">${carCard(by(l.p1), 'Pilota 1')}${carCard(by(l.p2), 'Pilota 2')}</div>
-      <div class="card sec" style="border-top:4px solid ${f1t(l.t).color}"><div class="head" style="margin-bottom:8px"><h3>Scuderia · ${esc(f1t(l.t).name)}</h3><span class="mono">${tp != null ? tp + ' punti fanta' : ''}</span></div>
-      <table><tbody>${tcars.map(c => `<tr><td class="mono">P${c.pos || '–'}</td><td><b>${esc(c.code)}</b></td><td>${tyre(c.compound)} <span class="small dim">${c.tyreAge ?? ''} giri</span></td><td>${c.out ? '<span class="bad">fermo</span>' : `${c.stops} ${c.stops === 1 ? 'sosta' : 'soste'}${c.plan != null ? ` · strategia a ${c.plan}` : ''}`}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('') || '<tr><td class="mute">Auto non trovate</td></tr>'}</tbody></table></div>`;
-    bindManual();
+    if (!l) { $('#pwCards').innerHTML = ''; return; }
+    const by = c => c && sn.cars.find(x => x.code === c);
+    const tcars = l.t ? sn.cars.filter(x => x.team === l.t) : [];
+    const tp = sn.fanta && sn.fanta.tp && l.t ? sn.fanta.tp[l.t] : null;
+    $('#pwCards').innerHTML = `<div class="grid g2">${l.p1 ? carCard(by(l.p1), 'Pilota 1') : ''}${l.p2 ? carCard(by(l.p2), 'Pilota 2') : ''}</div>
+      ${l.t ? `<div class="card sec" style="border-top:4px solid ${f1t(l.t).color}"><div class="head" style="margin-bottom:8px"><h3>Scuderia · ${esc(f1t(l.t).name)}</h3><span class="mono">${tp != null ? tp + ' punti fanta' : ''}</span></div>
+      <table><tbody>${tcars.map(c => `<tr><td class="mono">${c.out ? `<span class="bad">${esc(c.status)}</span>` : 'P' + (c.pos || '–')}</td><td><b>${esc(c.code)}</b></td><td>${tyre(c.compound)} <span class="small dim">${c.tyreAge ?? ''} giri</span></td><td>${c.out ? `<span class="bad">${esc(c.note)}</span>` : `${c.stops} ${c.stops === 1 ? 'sosta' : 'soste'}${c.plan != null ? ` · strategia a ${c.plan}` : ''}`}</td><td class="r mono small">${lapT(c.pace)}</td></tr>`).join('') || '<tr><td class="mute">Auto non trovate</td></tr>'}</tbody></table></div>` : ''}`;
   }
-  function bindManual() { for (const k of ['p1', 'p2', 't']) { const s = document.getElementById('pwM' + k); if (s && !s.disabled) s.onchange = () => { S.manual = { ...(S.manual || {}), [k]: s.value }; if (!S.manual.p1 && !S.manual.p2 && !S.manual.t) S.manual = null; drawMine(); drawCars(); }; } }
+  function bindManual() { for (const k of ['p1', 'p2', 't']) { const s = document.getElementById('pwM' + k); if (s) s.onchange = () => { S.manual = { ...(S.manual || {}), [k]: s.value }; if (!S.manual.p1 && !S.manual.p2 && !S.manual.t) S.manual = null; drawMine(); drawCars(); drawAll(); }; } }
   function drawFanta() {
     const F = S.snap.fanta, box = $('#pwFanta');
     if (!F) { box.innerHTML = `<div class="card" style="grid-column:1/-1"><h3>Classifiche fanta live</h3><div class="mute small" style="margin-top:6px">Disponibili durante gara e sprint di un GP del calendario${S.snap.session.year < LG.season ? ' (o della gara di prova)' : ''}.</div></div>`; return; }
