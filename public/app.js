@@ -35,16 +35,21 @@ const multVal = lvl => LG.rules.val[lvl || 0];
 
 // ---------- router ----------
 let cleanup = null;
-const routes = { '': dashboard, prestazioni, squadre, squadra, piloti, pilota, classifica, sviluppi, calendario, 'ultimo-gp': ultimo, gp: ultimo, regolamento, formazione, pitwall, utilizzi, motori, finanze };
+const routes = { '': dashboard, prestazioni, squadre, squadra, piloti, pilota, classifica, sviluppi, 'ultimo-gp': ultimo, gp: ultimo, formazione, pitwall, utilizzi, motori, finanze, gestione: sviluppi };
+// Gestione: una sola voce di menu con le schede delle pagine di lavoro
+const TABS = [['sviluppi', 'Sviluppi'], ['motori', 'Motori'], ['finanze', 'Finanze'], ['utilizzi', 'Utilizzi'], ['piloti', 'Mercato'], ['prestazioni', 'Prestazioni'], ['squadre', 'Avversari']];
+const NAV_OF = { gestione: 'gestione', sviluppi: 'gestione', motori: 'gestione', finanze: 'gestione', utilizzi: 'gestione', piloti: 'gestione', pilota: 'gestione', prestazioni: 'gestione', squadre: 'gestione', squadra: 'classifica', gp: 'classifica', 'ultimo-gp': 'classifica' };
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, q] = h.split('?');
   const [name, arg] = p.split('/');
   const fn = routes[name] || home;
-  for (const a of document.querySelectorAll('#nav a')) a.getAttribute('href') === '#/' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  const navName = NAV_OF[name] || name;
+  for (const a of document.querySelectorAll('#nav a')) a.getAttribute('href') === '#/' + navName ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   app.innerHTML = '<div class="empty"><span class="spin"></span> Caricamento…</div>';
-  try { await league(); await fn(arg, new URLSearchParams(q || '')); }
+  try { await league(); await fn(arg, new URLSearchParams(q || ''));
+    if (navName === 'gestione') { const cur = name === 'gestione' ? 'sviluppi' : name === 'pilota' ? 'piloti' : name; app.insertAdjacentHTML('afterbegin', `<nav class="tabs" aria-label="Gestione">${TABS.map(([k, l]) => `<a href="#/${k}" ${k === cur ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`); } }
   catch (e) { app.innerHTML = `<div class="empty">Qualcosa non va: ${esc(e.message)}. <button class="btn" onclick="location.reload()">Riprova</button></div>`; }
   window.scrollTo(0, 0);
 }
@@ -71,13 +76,20 @@ setInterval(tickCountdowns, 1000);
 // ---------- CLASSIFICA ----------
 function standings() { return [...LG.teams].sort((a, b) => b.points - a.points || a.name.localeCompare(b.name)); }
 async function classifica() {
-  const st = standings(), days = LG.computed.days, gps = Object.keys(days).map(Number).sort((a, b) => a - b);
-  app.innerHTML = `<div class="head"><div><div class="kick">Mondiale ${LG.season}</div><h2>Classifica</h2></div><span class="mute">${gps.length ? `Dopo il GP ${gps[gps.length - 1]} · ${esc(LG.calendar[gps[gps.length - 1] - 1].name)}` : 'La stagione non è ancora iniziata'}</span></div>
-  <div class="card scroll"><table><thead><tr><th>Pos.</th><th>Squadra</th><th class="r">Punti</th><th class="r">Distacco</th>${gps.map(n => `<th class="c" title="${esc(LG.calendar[n - 1].name)}">${esc(LG.calendar[n - 1].code)}</th>`).join('')}</tr></thead>
-  <tbody>${st.map((t, i) => `<tr class="${t.id === ME ? 'me' : ''}"><td class="mono">${i + 1}</td><td><span class="dot" style="background:${t.color}"></span> <a href="#/squadra/${t.id}" style="font-weight:700;text-decoration:none">${esc(t.name)}</a></td><td class="r mono"><b>${t.points}</b></td><td class="r mono dim">${i ? t.points - st[0].points : '–'}</td>${gps.map(n => { const r = days[n].find(x => x.team === t.id); return `<td class="c mono small">${r && r.pos ? `<span class="${r.pos === 1 ? 'gold' : r.pos <= 3 ? '' : 'dim'}">${r.pos}º</span>` : '·'}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-  <p class="note">Punti per piazzamento di giornata: ${LG.rules.mpts.join(' · ')}. I punteggi di giornata si calcolano da soli dai risultati F1; quelli ufficiali inseriti dall'amministratore hanno la precedenza.</p>`;
+  const st = standings(), days = LG.computed.days, gps = Object.keys(days).map(Number).sort((a, b) => a - b), last = gps[gps.length - 1];
+  const lastRows = last ? days[last].filter(r => r.score != null) : [];
+  app.innerHTML = `<div class="head"><div><div class="kick">Mondiale ${LG.season}</div><h2>Classifica</h2></div><span class="mute">${last ? `Dopo il GP ${last} · ${esc(LG.calendar[last - 1].name)}` : 'La stagione non è ancora iniziata'}</span></div>
+  <div class="scene3d" id="s3d"></div>
+  <div class="grid g2 sec" style="align-items:start">
+    <div class="card scroll"><h3>Mondiale</h3><table style="margin-top:8px"><thead><tr><th>Pos.</th><th>Squadra</th><th class="r">Punti</th><th class="r">Distacco</th><th class="r">Ultimo GP</th></tr></thead>
+    <tbody>${st.map((t, i) => { const r = last && days[last].find(x => x.team === t.id); return `<tr class="${t.id === myId() ? 'me' : ''}"><td class="mono">${i + 1}</td><td><span class="dot" style="background:${t.color}"></span> <a href="#/squadra/${t.id}" style="font-weight:700;text-decoration:none">${esc(t.name)}</a></td><td class="r mono"><b>${t.points}</b></td><td class="r mono dim">${i ? t.points - st[0].points : '–'}</td><td class="r mono small">${r && r.pos ? `${r.pos}º · +${r.mpts}` : '–'}</td></tr>`; }).join('')}</tbody></table>
+    <p class="note">Punti per piazzamento di giornata: ${LG.rules.mpts.join(' · ')}.</p></div>
+    <div class="card scroll"><div class="head" style="margin-bottom:6px"><h3>${last ? `Ultimo GP · ${esc(LG.calendar[last - 1].name)}` : 'Ultimo GP'}</h3>${last ? `<a class="small mute" href="#/gp/${last}">Dettaglio →</a>` : ''}</div>
+    ${lastRows.length ? `<table><tbody>${lastRows.map(r => `<tr class="${r.team === myId() ? 'me' : ''}"><td class="mono">${r.pos}</td><td>${esc(team(r.team).short)}</td><td class="small dim">${r.lineup ? `${esc(lastName(r.lineup.p1))} · ${esc(lastName(r.lineup.p2))} · ${esc(f1t(r.lineup.t).name)}` : ''}</td><td class="r mono small dim">×${nf(r.mult, 2)}</td><td class="r mono"><b>${r.score}</b></td></tr>`).join('')}</tbody></table>` : `<div class="empty">Si parte il ${fmtD(LG.calendar[0].date, { day: 'numeric', month: 'long' })} in ${esc(LG.calendar[0].name)}</div>`}</div>
+  </div>`;
+  const stop = await scene3d($('#s3d'));
+  if ((location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) === 'classifica') cleanup = stop; else stop();
 }
-
 // ---------- SQUADRE ----------
 const lvBar = (c, l) => `<div class="lv ${c}">${[1, 2, 3, 4, 5, 6].map(i => `<i class="${i <= l ? 'f' : ''}"></i>`).join('')}</div>`;
 async function squadre() {
@@ -154,16 +166,6 @@ async function pilota(code) {
   </div>`;
 }
 
-// ---------- CALENDARIO ----------
-async function calendario() {
-  const now = Date.now(), next = LG.computed.next;
-  app.innerHTML = `<div class="head"><div><div class="kick">Stagione ${LG.season}</div><h2>Calendario</h2></div><div style="display:flex;gap:6px;flex-wrap:wrap">${compChip('M')}${compChip('A')}${compChip('T')}<span class="chip">* da confermare</span></div></div>
-  <div class="card" style="padding:6px">${LG.calendar.map(g => { const done = Date.parse(g.date) < now && g.n !== next; return `<div class="round ${done ? 'done' : ''} ${g.n === next ? 'next' : ''}"><div class="rn">${String(g.n).padStart(2, '0')}</div>
-    <div><div style="font-weight:800;font-size:18px">${esc(g.name)} <span class="dim small mono">${esc(g.code)}</span></div><div class="small mute">${fmtD(g.date, { weekday: 'short', day: 'numeric', month: 'long' })} · ${g.laps} giri${g.sprint ? ' · Sprint' : ''}</div></div>
-    <div style="display:flex;gap:8px;align-items:center">${compChip(g.comp, g.assumed)}${g.n === next ? '<span class="chip" style="border-color:var(--red);color:var(--red)">Prossimo</span>' : done ? `<a class="small" href="#/gp/${g.n}">Risultati</a>` : ''}</div></div>`; }).join('')}</div>
-  <p class="note">La componente chiave dà il bonus di sviluppo su quella pista (dal 4º GP). I primi tre GP sono senza bonus.</p>`;
-}
-
 // ---------- ULTIMO GP ----------
 async function ultimo(arg) {
   const last = LG.computed.last;
@@ -186,20 +188,6 @@ async function ultimo(arg) {
 
 // ---------- SVILUPPI ----------
 // ---------- SCHIERA FORMAZIONE ----------
-// ---------- REGOLAMENTO ----------
-async function regolamento() {
-  const R = LG.rules;
-  const sec = (t, items) => `<div class="card"><h3>${t}</h3><ul style="margin:10px 0 0;padding-left:18px">${items.map(x => `<li style="margin:5px 0">${x}</li>`).join('')}</ul></div>`;
-  app.innerHTML = `<div class="head"><div><div class="kick">FantaF1 ${LG.season}</div><h2>Regolamento</h2></div><a class="btn" href="https://fantalion.it/2026/documenti/Regolamento2026.pdf" target="_blank" rel="noopener">PDF regolamento 2026</a></div>
-  <div class="grid g2">
-    ${sec('Formazione', [`2 piloti + 1 scuderia, tetto di <b>${R.cap} crediti</b>`, `Contratti da 1 a 3 gare: il valore resta congelato per tutto il contratto`, `Massimo ${R.limD} gare per pilota e ${R.limT} per scuderia; oltre il limite o ripetendo subito dopo la fine del contratto i punti si dimezzano`, 'Rompere un contratto costa 4 mln', 'Consegna entro l\'inizio delle qualifiche; la formazione può essere invisibile fino ad allora'])}
-    ${sec('Punteggi', ['Qualifica pilota: 52 − 2 × posizione · scuderia: 31 − posizione per ogni vettura', 'Gara pilota: 103 − 3 × posizione · scuderia: 62 − 2 × posizione per ogni vettura', 'Sorpassi: 3 punti per ogni posizione guadagnata dalla griglia', 'Ritirati classificati in fondo; non partiti e squalificati a 0', 'Punteggio di giornata = punti base × moltiplicatore, arrotondato per difetto', `Mondiale: ${R.mpts.join(', ')} punti ai primi 11 di giornata`])}
-    ${sec('Sviluppi e moltiplicatore', [`Livelli: ${R.val.map((v, i) => `${i} → ${nf(v, 2)}`).join(' · ')}`, `Pacchetti singoli: ${R.devCost.map((c, i) => `liv ${i + 1} ${c} mln/${R.devWeeks[i]} sett.`).join(', ')}`, `Pacchetti completi: ${R.packs.map((p, i) => `${i + 1}: ${p.cost} mln/${p.weeks} sett.`).join(', ')}, in ordine, occupano entrambi gli slot`, 'Massimo 2 sviluppi insieme, +2 settimane ciascuno; bonus della componente chiave dal 4º GP', 'Si parte con un componente gratis a livello 1'])}
-    ${sec('Power unit', [`${R.puFree} PU gratuite, massimo ${R.puMax}; dalla 4ª ${R.puCost} mln`, `Degrado per utilizzo: ${R.deg.map(d => nf(d, 2)).join(' · ')}; massimo 10 GP per PU`, 'Moltiplicatore = livello di sviluppo + (stato della PU − 1)', 'Dal 2027 montare la 4ª PU dà 5 posizioni di penalità in qualifica; si può solo dopo aver usato le prime 3'])}
-    ${sec('Finanze', [`Budget iniziale ${R.budget} mln`, 'Stipendio pilota 0,5 mln + valore/24; scuderia valore/24', 'Crediti avanzati: metà convertita in mln, massimo 5', 'Premi di giornata 3 · 2 · 1 · 0,5 · 0,25 mln; pole della lega 1 mln', 'Riparazioni: 0,25 mln (affidabilità), 0,75 mln (incidente)'])}
-    ${sec('Valori', ['Nuovo valore = vecchio + (riferimento − vecchio) / 4', 'Riferimento piloti 34 − 1,6 × (posizione − 1), limite ±2', 'Riferimento scuderie 30 − 2,6 × (posizione − 1), limite ±3', 'Posizione = ranking per punti base di giornata'])}
-  </div><p class="note">Riassunto dal regolamento 2026 della lega con le novità 2027 note. In caso di dubbio vale il PDF ufficiale.</p>`;
-}
 // =====================================================================
 // IMPERIUM: calcoli personali (proiezione PU, moltiplicatori, finanze, ottimizzatore)
 // =====================================================================
@@ -568,7 +556,7 @@ async function motori() {
 async function sviluppi() {
   const R = LG.rules, plan = (LG.me && LG.me.plan) || [], wk = LG.computed.week;
   const ST = { planned: 'Da comunicare', sent: 'Comunicato', done: 'Attivo', cancelled: 'Annullato' };
-  app.innerHTML = `<div class="head"><div><div class="kick">Imperium · settimana ${wk}</div><h2>Sviluppi</h2></div><span class="chip">Totale piano ${nf(plan.filter(p => p.status !== 'cancelled').reduce((s, p) => s + p.cost, 0), 1)} mln</span></div>
+  app.innerHTML = `<div class="head"><div><div class="kick">Imperium · ${wk >= 1 ? 'settimana ' + wk : 'pre-stagione: si parte lunedì ' + fmtW(1)}</div><h2>Sviluppi</h2></div><span class="chip">Totale piano ${nf(plan.filter(p => p.status !== 'cancelled').reduce((s, p) => s + p.cost, 0), 1)} mln</span></div>
   <div class="card scroll"><h3>Il tuo piano</h3><table style="margin-top:8px"><thead><tr><th>Sviluppo</th><th>Comunicare entro</th><th>Lavori</th><th>Attivo da</th><th class="r">Costo</th><th>Stato</th></tr></thead><tbody>${plan.map(p => { const dl = friBefore(p.s), late = p.status === 'planned' && dl < Date.now(); return `<tr><td><b>${esc(p.lab)}</b> ${Object.keys(p.fx).map(c => `<span class="chip ${c}">${c} ${p.fx[c]}</span>`).join(' ')}</td><td class="${late ? 'bad' : ''}">ven ${dl.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}</td><td class="small">sett. ${p.s}–${p.e} · ${fmtW(p.s)} → ${fmtW(p.e)}</td><td>${esc((LG.calendar.find(g => weekOf(g) >= p.e) || { name: 'fine stagione' }).name)}</td><td class="r mono">${nf(p.cost, 1)}</td><td><select data-st="${p.id}" style="min-height:36px;width:auto">${Object.entries(ST).map(([k, l]) => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table>
     <p class="note">Si parte il lunedì, la comunicazione va fatta entro il venerdì prima; l'effetto vale dal lunedì dopo la fine. Due sviluppi insieme: +2 settimane ciascuno (già nel piano).</p></div>
   <div class="card scroll sec"><h3>Moltiplicatore GP per GP</h3><table style="margin-top:8px"><thead><tr><th>GP</th><th>Pista</th><th>Comp.</th><th class="c">M</th><th class="c">A</th><th class="c">T</th><th class="r">Bonus</th></tr></thead><tbody>${LG.calendar.map(g => { const lv = devLv(g.n); return `<tr class="${g.n === LG.computed.next ? 'me' : ''}"><td class="mono">${g.n}</td><td>${esc(g.name)}</td><td>${compChip(g.comp, g.assumed)}</td>${['M', 'A', 'T'].map(c => `<td class="c mono ${g.comp === c ? '' : 'dim'}">${lv[c]}</td>`).join('')}<td class="r mono"><b>${nf(devAt(g.n), 2)}</b></td></tr>`; }).join('')}</tbody></table></div>
@@ -610,6 +598,91 @@ async function finanze() {
     if (r) { const [n, k] = r.dataset.rep.split(','); const cur = ((LG.results || {})[n] || {}).repairs || {}; saveMe({ gpExtra: { n: +n, repairs: { ...cur, [k]: (cur[k] ?? 0.25) >= 0.75 ? 0.25 : 0.75 } } }); }
   };
   cleanup = () => { app.onclick = null; };
+}
+
+// =====================================================================
+// GRAFICO 3D: corsa al Mondiale GP per GP e mappa delle macchine
+// =====================================================================
+let THREE_P = null;
+function loadThree() { if (window.THREE) return Promise.resolve(window.THREE); if (!THREE_P) THREE_P = new Promise((ok, ko) => { const s = document.createElement('script'); s.src = '/vendor/three.min.js'; s.onload = () => ok(window.THREE); s.onerror = ko; document.head.append(s); }); return THREE_P; }
+function hasWebGL() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl') || c.getContext('experimental-webgl')); } catch { return false; } }
+async function scene3d(box, initial) {
+  const days = LG.computed.days, gps = Object.keys(days).map(Number).sort((a, b) => a - b);
+  let mode = initial || (gps.length ? 'season' : 'cars');
+  box.innerHTML = `<div class="ui"><button class="chipbtn" data-m3="season">Corsa al Mondiale</button><button class="chipbtn" data-m3="cars">Mappa delle macchine</button></div><div class="tip"></div><div class="hint">Trascina per ruotare · rotella o pizzico per lo zoom · passa sopra per i dettagli</div>`;
+  if (!hasWebGL()) { box.insertAdjacentHTML('beforeend', '<div class="msg">Questo dispositivo non supporta la grafica 3D</div>'); return () => {}; }
+  let T; try { T = await loadThree(); } catch { box.insertAdjacentHTML('beforeend', '<div class="msg">Grafico 3D non disponibile</div>'); return () => {}; }
+  const W = () => box.clientWidth, H = () => box.clientHeight;
+  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.setSize(W(), H());
+  box.prepend(renderer.domElement);
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(42, W() / H(), 1, 5000);
+  scene.add(new T.AmbientLight(0xffffff, 0.55)); const dl = new T.DirectionalLight(0xffffff, 0.8); dl.position.set(200, 400, 300); scene.add(dl);
+  let world = new T.Group(); scene.add(world);
+  const orb = { th: -0.75, ph: 1.05, r: 620, tx: 0, ty: 60, tz: 0, auto: true };
+  const place = () => { const r = orb.r * Math.max(1, 0.95 / (W() / H())); cam.position.set(orb.tx + r * Math.sin(orb.ph) * Math.sin(orb.th), orb.ty + r * Math.cos(orb.ph), orb.tz + r * Math.sin(orb.ph) * Math.cos(orb.th)); cam.lookAt(orb.tx, orb.ty, orb.tz); };
+  const label = (text, color = '#f2f4f8', size = 30) => { const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = `700 ${size}px Titillium Web, sans-serif`; const w = Math.ceil(g.measureText(text).width) + 16; c.width = w; c.height = size + 14; g.font = `700 ${size}px Titillium Web, sans-serif`; g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 8, c.height / 2); const tx = new T.CanvasTexture(c); tx.minFilter = T.LinearFilter; const sp = new T.Sprite(new T.SpriteMaterial({ map: tx, transparent: true, depthWrite: false })); sp.scale.set(w * 0.5, c.height * 0.5, 1); return sp; };
+  const pick = [];
+  const clear = () => { scene.remove(world); world.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); world = new T.Group(); scene.add(world); pick.length = 0; };
+  function buildSeason() {
+    const st = standings(), lanes = st.map(t => t.id), n = Math.max(1, gps.length), DX = Math.min(40, 600 / Math.max(n, 1)), DZ = 34;
+    const cum = {}; for (const t of LG.teams) { let s = 0; cum[t.id] = gps.map(g => { const r = days[g].find(x => x.team === t.id); s += (r && r.mpts) || 0; return s; }); }
+    const maxP = Math.max(25, ...Object.values(cum).flat()), SY = 200 / maxP, x0 = -(n - 1) * DX / 2, z0 = -(lanes.length - 1) * DZ / 2;
+    orb.tx = 0; orb.ty = 100; orb.tz = 0; orb.r = Math.max(640, n * DX * 1.2);
+    const grid = new T.GridHelper(Math.max(n * DX, 300) + 120, 12, 0x2b3242, 0x1a1f2b); world.add(grid);
+    lanes.forEach((id, li) => {
+      const t = team(id), col = new T.Color(t.color), z = z0 + li * DZ, pts = cum[id].map((v, i) => new T.Vector3(x0 + i * DX, v * SY, z));
+      if (pts.length >= 2) { const curve = new T.CatmullRomCurve3(pts); world.add(new T.Mesh(new T.TubeGeometry(curve, Math.max(16, pts.length * 8), id === myId() ? 3.4 : 2.2, 8, false), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: id === myId() ? 0.45 : 0.18, roughness: 0.5 }))); }
+      pts.forEach((p, i) => { const m = new T.Mesh(new T.SphereGeometry(id === myId() ? 5.5 : 4, 16, 12), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.3 })); m.position.copy(p); m.userData = { html: `<b>${esc(t.name)}</b><br>${esc(LG.calendar[gps[i] - 1].name)}: ${cum[id][i]} punti${i ? ` (+${cum[id][i] - cum[id][i - 1]})` : ''}` }; world.add(m); pick.push(m); });
+      const end = pts[pts.length - 1] || new T.Vector3(x0, 0, z); const lb = label(`${t.short} ${cum[id][cum[id].length - 1] || 0}`, t.color, 26); lb.position.set(end.x + 34, end.y + 6, z); world.add(lb);
+    });
+    gps.forEach((g, i) => { const lb = label(LG.calendar[g - 1].code, '#8a93a6', 22); lb.position.set(x0 + i * DX, -10, z0 - 30); world.add(lb); });
+    if (!gps.length) box.insertAdjacentHTML('beforeend', `<div class="msg" data-msg>La stagione parte il ${fmtD(LG.calendar[0].date, { day: 'numeric', month: 'long' })}: qui vedrai la corsa al Mondiale GP per GP, una scia per ogni squadra.</div>`);
+  }
+  function buildCars() {
+    if (!perfReady()) { box.insertAdjacentHTML('beforeend', '<div class="msg" data-msg>Modello delle prestazioni in calcolo: riprova tra poco</div>'); return; }
+    const P = PERF, S = 260, alphas = Object.values(P.teams).filter(Boolean).map(x => x.alpha), aMin = Math.min(...alphas), aMax = Math.max(...alphas);
+    orb.tx = 0; orb.ty = 0; orb.tz = 0; orb.r = 760;
+    const axes = [['pow', new T.Vector3(1, 0, 0), 'Motore e rettilinei'], ['hs', new T.Vector3(0, 1, 0), 'Curve veloci'], ['ls', new T.Vector3(0, 0, 1), 'Curve lente']];
+    for (const [, v, name] of axes) { const g = new T.BufferGeometry().setFromPoints([v.clone().multiplyScalar(-S), v.clone().multiplyScalar(S)]); world.add(new T.Line(g, new T.LineBasicMaterial({ color: 0x3a4257 }))); const lb = label(name + ' ▸ forte', '#c2c8d4', 30); lb.position.copy(v.clone().multiplyScalar(S + 70)); world.add(lb); }
+    world.add(new T.Mesh(new T.SphereGeometry(4, 12, 8), new T.MeshBasicMaterial({ color: 0x5b6375 })));
+    const sc = 520;
+    for (const t of Object.keys(LG.f1teams)) {
+      const m = P.teams[t]; if (!m) continue;
+      const pos = new T.Vector3(-m.beta.pow * sc, -m.beta.hs * sc, -m.beta.ls * sc).clampLength(0, S);
+      const rad = 9 + 22 * (aMax - m.alpha) / ((aMax - aMin) || 1), col = new T.Color(f1t(t).color);
+      const s = new T.Mesh(new T.SphereGeometry(rad, 28, 20), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.2 }));
+      s.position.copy(pos);
+      const strong = Object.entries(m.beta).sort((a, b) => a[1] - b[1]), FTN = { pow: 'motore e rettilinei', hs: 'curve veloci', ls: 'curve lente' };
+      s.userData = { html: `<b>${esc(f1t(t).name)}</b><br>Distacco medio ${nf(m.alpha, 2)}%<br>Forte: ${FTN[strong[0][0]]}<br>Debole: ${FTN[strong[2][0]]}` };
+      world.add(s); pick.push(s);
+      const stem = new T.BufferGeometry().setFromPoints([pos, new T.Vector3(pos.x, -S, pos.z)]); world.add(new T.Line(stem, new T.LineBasicMaterial({ color: col, transparent: true, opacity: 0.35 })));
+      const lb = label(f1t(t).name, f1t(t).color, 26); lb.position.set(pos.x, pos.y + rad + 16, pos.z); world.add(lb);
+    }
+    box.insertAdjacentHTML('beforeend', '<div class="msg" data-msg style="top:auto;bottom:30px;transform:translateX(-50%);font-size:12px">Più grande = più veloce in media · verso la freccia = più forte in quel tipo di pista</div>');
+  }
+  const build = () => { clear(); for (const m of box.querySelectorAll('[data-msg]')) m.remove(); for (const b of box.querySelectorAll('[data-m3]')) b.setAttribute('aria-pressed', b.dataset.m3 === mode); (mode === 'season' ? buildSeason : buildCars)(); place(); };
+  if (mode === 'cars' && !perfReady()) await perfData();
+  build();
+  box.querySelector('.ui').onclick = async e => { const b = e.target.closest('[data-m3]'); if (!b) return; mode = b.dataset.m3; if (mode === 'cars' && !perfReady()) await perfData(); build(); };
+  // rotazione, zoom e passaggio del mouse
+  const tip = box.querySelector('.tip'), ray = new T.Raycaster(), mv = new T.Vector2(); let drag = null, pinch = null;
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, th: orb.th, ph: orb.ph }; orb.auto = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    if (drag) { orb.th = drag.th - (e.clientX - drag.x) * 0.008; orb.ph = Math.max(0.15, Math.min(1.5, drag.ph - (e.clientY - drag.y) * 0.006)); place(); tip.style.display = 'none'; return; }
+    const r = el.getBoundingClientRect(); mv.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mv, cam);
+    const hit = ray.intersectObjects(pick)[0];
+    if (hit) { tip.innerHTML = hit.object.userData.html; tip.style.display = 'block'; tip.style.left = Math.min(r.width - 270, e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px'; } else tip.style.display = 'none';
+  });
+  el.addEventListener('pointerup', () => { drag = null; });
+  el.addEventListener('wheel', e => { e.preventDefault(); orb.r = Math.max(220, Math.min(1800, orb.r * (1 + Math.sign(e.deltaY) * 0.08))); orb.auto = false; place(); }, { passive: false });
+  el.addEventListener('touchmove', e => { if (e.touches.length === 2) { const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); if (pinch) { orb.r = Math.max(220, Math.min(1800, orb.r * pinch / d)); place(); } pinch = d; drag = null; } }, { passive: true });
+  el.addEventListener('touchend', () => { pinch = null; });
+  const ro = new ResizeObserver(() => { renderer.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(box);
+  let raf = 0; const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const loop = () => { if (orb.auto && !reduce) { orb.th += 0.0025; place(); } renderer.render(scene, cam); raf = requestAnimationFrame(loop); };
+  loop();
+  return () => { cancelAnimationFrame(raf); ro.disconnect(); clear(); renderer.dispose(); };
 }
 
 // =====================================================================
