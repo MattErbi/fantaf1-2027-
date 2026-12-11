@@ -79,7 +79,7 @@ async function classifica() {
   const st = standings(), days = LG.computed.days, gps = Object.keys(days).map(Number).sort((a, b) => a - b), last = gps[gps.length - 1];
   const lastRows = last ? days[last].filter(r => r.score != null) : [];
   app.innerHTML = `<div class="head"><div><div class="kick">Mondiale ${LG.season}</div><h2>Classifica</h2></div><span class="mute">${last ? `Dopo il GP ${last} · ${esc(LG.calendar[last - 1].name)}` : 'La stagione non è ancora iniziata'}</span></div>
-  <div class="scene3d" id="s3d"></div>
+  <div class="card" style="padding:0;overflow:hidden"><div class="head" style="padding:16px 18px 0;margin:0"><div><h3>La corsa al Mondiale</h3><div class="small mute">Ogni colonna è la classifica dopo un GP · la tua squadra brilla di più</div></div><div style="display:flex;gap:6px" id="yrs">${[LG.season, ...Object.keys(LG.history || {}).map(Number).filter(y => y !== LG.season).sort((a, b) => b - a)].map(y => `<button class="chipbtn" data-year="${y}" aria-pressed="${y === LG.season}">${y}</button>`).join('')}</div></div><div class="race3d" id="s3d"></div></div>
   <div class="grid g2 sec" style="align-items:start">
     <div class="card scroll"><h3>Mondiale</h3><table style="margin-top:8px"><thead><tr><th>Pos.</th><th>Squadra</th><th class="r">Punti</th><th class="r">Distacco</th><th class="r">Ultimo GP</th></tr></thead>
     <tbody>${st.map((t, i) => { const r = last && days[last].find(x => x.team === t.id); return `<tr class="${t.id === myId() ? 'me' : ''}"><td class="mono">${i + 1}</td><td><span class="dot" style="background:${t.color}"></span> <a href="#/squadra/${t.id}" style="font-weight:700;text-decoration:none">${esc(t.name)}</a></td><td class="r mono"><b>${t.points}</b></td><td class="r mono dim">${i ? t.points - st[0].points : '–'}</td><td class="r mono small">${r && r.pos ? `${r.pos}º · +${r.mpts}` : '–'}</td></tr>`; }).join('')}</tbody></table>
@@ -87,8 +87,13 @@ async function classifica() {
     <div class="card scroll"><div class="head" style="margin-bottom:6px"><h3>${last ? `Ultimo GP · ${esc(LG.calendar[last - 1].name)}` : 'Ultimo GP'}</h3>${last ? `<a class="small mute" href="#/gp/${last}">Dettaglio →</a>` : ''}</div>
     ${lastRows.length ? `<table><tbody>${lastRows.map(r => `<tr class="${r.team === myId() ? 'me' : ''}"><td class="mono">${r.pos}</td><td>${esc(team(r.team).short)}</td><td class="small dim">${r.lineup ? `${esc(lastName(r.lineup.p1))} · ${esc(lastName(r.lineup.p2))} · ${esc(f1t(r.lineup.t).name)}` : ''}</td><td class="r mono small dim">×${nf(r.mult, 2)}</td><td class="r mono"><b>${r.score}</b></td></tr>`).join('')}</tbody></table>` : `<div class="empty">Si parte il ${fmtD(LG.calendar[0].date, { day: 'numeric', month: 'long' })} in ${esc(LG.calendar[0].name)}</div>`}</div>
   </div>`;
-  const stop = await scene3d($('#s3d'));
-  if ((location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) === 'classifica') cleanup = stop; else stop();
+  let stop = () => {};
+  const here = () => (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) === 'classifica';
+  const show = async y => { stop(); for (const b of document.querySelectorAll('#yrs [data-year]')) b.setAttribute('aria-pressed', +b.dataset.year === +y); stop = await scene3d($('#s3d'), raceData(y)); if (!here()) stop(); };
+  const def = gps.length || !LG.history ? LG.season : Math.max(...Object.keys(LG.history).map(Number));
+  await show(def);
+  $('#yrs').onclick = e => { const b = e.target.closest('[data-year]'); if (b) show(+b.dataset.year); };
+  cleanup = () => stop();
 }
 // ---------- SQUADRE ----------
 const lvBar = (c, l) => `<div class="lv ${c}">${[1, 2, 3, 4, 5, 6].map(i => `<i class="${i <= l ? 'f' : ''}"></i>`).join('')}</div>`;
@@ -601,88 +606,124 @@ async function finanze() {
 }
 
 // =====================================================================
-// GRAFICO 3D: corsa al Mondiale GP per GP e mappa delle macchine
+// GRAFICO 3D: la corsa al Mondiale, GP per GP (una corsia per squadra, colonne che crescono)
 // =====================================================================
 let THREE_P = null;
 function loadThree() { if (window.THREE) return Promise.resolve(window.THREE); if (!THREE_P) THREE_P = new Promise((ok, ko) => { const s = document.createElement('script'); s.src = '/vendor/three.min.js'; s.onload = () => ok(window.THREE); s.onerror = ko; document.head.append(s); }); return THREE_P; }
 function hasWebGL() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl') || c.getContext('experimental-webgl')); } catch { return false; } }
-async function scene3d(box, initial) {
-  const days = LG.computed.days, gps = Object.keys(days).map(Number).sort((a, b) => a - b);
-  let mode = initial || (gps.length ? 'season' : 'cars');
-  box.innerHTML = `<div class="ui"><button class="chipbtn" data-m3="season">Corsa al Mondiale</button><button class="chipbtn" data-m3="cars">Mappa delle macchine</button></div><div class="tip"></div><div class="hint">Trascina per ruotare · rotella o pizzico per lo zoom · passa sopra per i dettagli</div>`;
-  if (!hasWebGL()) { box.insertAdjacentHTML('beforeend', '<div class="msg">Questo dispositivo non supporta la grafica 3D</div>'); return () => {}; }
-  let T; try { T = await loadThree(); } catch { box.insertAdjacentHTML('beforeend', '<div class="msg">Grafico 3D non disponibile</div>'); return () => {}; }
-  const W = () => box.clientWidth, H = () => box.clientHeight;
+// dati per il grafico: stagione corrente dai GP calcolati, stagioni passate da LG.history
+function raceData(year) {
+  if (+year !== LG.season) {
+    const H = (LG.history || {})[year]; if (!H) return null;
+    const teams = H.teams.map(t => { const cur = LG.teams.find(x => x.name === t.name) || {}; let s = 0; return { id: cur.id || t.name, name: t.name, short: cur.short || t.name.slice(0, 3).toUpperCase(), color: cur.color || '#888', cum: t.mpts.map(v => (s += v || 0)), day: t.mpts.map((v, i) => ({ mpts: v, pos: t.pos ? t.pos[i] : null })) }; });
+    return { year, gps: H.gps, teams };
+  }
+  const days = LG.computed.days, ns = Object.keys(days).map(Number).sort((a, b) => a - b);
+  const teams = LG.teams.map(t => { let s = 0; const day = ns.map(n => { const r = days[n].find(x => x.team === t.id) || {}; return { mpts: r.mpts || 0, pos: r.pos || null, score: r.score }; }); return { id: t.id, name: t.name, short: t.short, color: t.color, cum: day.map(d => (s += d.mpts)), day }; });
+  return { year, gps: ns.map(n => ({ code: LG.calendar[n - 1].code, name: LG.calendar[n - 1].name })), teams };
+}
+async function scene3d(box, D) {
+  const N = D.gps.length, me = myId();
+  box.innerHTML = `<div class="scene3d"><div class="labels3d"></div><div class="tip"></div>
+    <div class="ctl3d"><button class="btn" data-play aria-label="Riproduci la stagione">▶</button><input type="range" min="0" max="${N}" step="0.01" value="${N}" aria-label="GP della stagione"><span class="mono small" data-step></span></div>
+    <div class="hint">Trascina per ruotare · rotella o due dita per lo zoom · tocca una squadra</div></div>
+    <ol class="tower" aria-label="Classifica Mondiale"></ol>`;
+  const stage = box.querySelector('.scene3d'), towerEl = box.querySelector('.tower');
+  const msg = t => { stage.insertAdjacentHTML('beforeend', `<div class="msg">${t}</div>`); stage.querySelector('.ctl3d').hidden = true; stage.querySelector('.hint').hidden = true; towerEl.hidden = true; return () => {}; };
+  if (!N) return msg(`La stagione ${D.year} parte il ${fmtD(LG.calendar[0].date, { day: 'numeric', month: 'long' })}: qui le squadre si sfideranno GP dopo GP.`);
+  if (!hasWebGL()) return msg('Questo dispositivo non supporta la grafica 3D');
+  let T; try { T = await loadThree(); } catch { return msg('Grafico 3D non disponibile'); }
+  const W = () => stage.clientWidth, H = () => stage.clientHeight;
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.setSize(W(), H());
-  box.prepend(renderer.domElement);
-  const scene = new T.Scene(), cam = new T.PerspectiveCamera(42, W() / H(), 1, 5000);
-  scene.add(new T.AmbientLight(0xffffff, 0.55)); const dl = new T.DirectionalLight(0xffffff, 0.8); dl.position.set(200, 400, 300); scene.add(dl);
-  let world = new T.Group(); scene.add(world);
-  const orb = { th: -0.75, ph: 1.05, r: 620, tx: 0, ty: 60, tz: 0, auto: true };
-  const place = () => { const r = orb.r * Math.max(1, 0.95 / (W() / H())); cam.position.set(orb.tx + r * Math.sin(orb.ph) * Math.sin(orb.th), orb.ty + r * Math.cos(orb.ph), orb.tz + r * Math.sin(orb.ph) * Math.cos(orb.th)); cam.lookAt(orb.tx, orb.ty, orb.tz); };
-  const label = (text, color = '#f2f4f8', size = 30) => { const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = `700 ${size}px Titillium Web, sans-serif`; const w = Math.ceil(g.measureText(text).width) + 16; c.width = w; c.height = size + 14; g.font = `700 ${size}px Titillium Web, sans-serif`; g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 8, c.height / 2); const tx = new T.CanvasTexture(c); tx.minFilter = T.LinearFilter; const sp = new T.Sprite(new T.SpriteMaterial({ map: tx, transparent: true, depthWrite: false })); sp.scale.set(w * 0.5, c.height * 0.5, 1); return sp; };
-  const pick = [];
-  const clear = () => { scene.remove(world); world.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); world = new T.Group(); scene.add(world); pick.length = 0; };
-  function buildSeason() {
-    const st = standings(), lanes = st.map(t => t.id), n = Math.max(1, gps.length), DX = Math.min(40, 600 / Math.max(n, 1)), DZ = 34;
-    const cum = {}; for (const t of LG.teams) { let s = 0; cum[t.id] = gps.map(g => { const r = days[g].find(x => x.team === t.id); s += (r && r.mpts) || 0; return s; }); }
-    const maxP = Math.max(25, ...Object.values(cum).flat()), SY = 200 / maxP, x0 = -(n - 1) * DX / 2, z0 = -(lanes.length - 1) * DZ / 2;
-    orb.tx = 0; orb.ty = 100; orb.tz = 0; orb.r = Math.max(640, n * DX * 1.2);
-    const grid = new T.GridHelper(Math.max(n * DX, 300) + 120, 12, 0x2b3242, 0x1a1f2b); world.add(grid);
-    lanes.forEach((id, li) => {
-      const t = team(id), col = new T.Color(t.color), z = z0 + li * DZ, pts = cum[id].map((v, i) => new T.Vector3(x0 + i * DX, v * SY, z));
-      if (pts.length >= 2) { const curve = new T.CatmullRomCurve3(pts); world.add(new T.Mesh(new T.TubeGeometry(curve, Math.max(16, pts.length * 8), id === myId() ? 3.4 : 2.2, 8, false), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: id === myId() ? 0.45 : 0.18, roughness: 0.5 }))); }
-      pts.forEach((p, i) => { const m = new T.Mesh(new T.SphereGeometry(id === myId() ? 5.5 : 4, 16, 12), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.3 })); m.position.copy(p); m.userData = { html: `<b>${esc(t.name)}</b><br>${esc(LG.calendar[gps[i] - 1].name)}: ${cum[id][i]} punti${i ? ` (+${cum[id][i] - cum[id][i - 1]})` : ''}` }; world.add(m); pick.push(m); });
-      const end = pts[pts.length - 1] || new T.Vector3(x0, 0, z); const lb = label(`${t.short} ${cum[id][cum[id].length - 1] || 0}`, t.color, 26); lb.position.set(end.x + 34, end.y + 6, z); world.add(lb);
+  stage.prepend(renderer.domElement);
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(34, W() / H(), 1, 8000);
+  scene.add(new T.HemisphereLight(0xc8d2ea, 0x0a0b10, 0.8));
+  const key = new T.DirectionalLight(0xffffff, 0.75); key.position.set(-400, 700, 600); scene.add(key);
+  const rim = new T.DirectionalLight(0xff2d48, 0.35); rim.position.set(500, 250, -700); scene.add(rim);
+  // corsie ordinate per classifica finale: la capolista in fondo, così nessuno resta nascosto
+  const fin = t => t.cum[N - 1] || 0;
+  const lanes = D.teams.slice().sort((a, b) => fin(b) - fin(a)), K = lanes.length;
+  const DX = Math.max(20, Math.min(36, 820 / N)), DZ = 30, BW = DX * 0.6, BD = DZ * 0.56;
+  const maxP = Math.max(25, ...lanes.map(fin)), HMAX = 280, SY = HMAX / maxP;
+  const x0 = -(N - 1) * DX / 2, z0 = -(K - 1) * DZ / 2, zEnd = z0 + (K - 1) * DZ;
+  // griglia sottile a terra e linee di riferimento dei punti sul fondo
+  const gridM = new T.LineBasicMaterial({ color: 0x2a3142, transparent: true, opacity: 0.7 }), seg = [];
+  for (let k = 0; k <= N; k++) { const x = x0 - DX / 2 + k * DX; seg.push(x, 0, z0 - DZ / 2, x, 0, zEnd + DZ / 2); }
+  for (let l = 0; l <= K; l++) { const z = z0 - DZ / 2 + l * DZ; seg.push(x0 - DX / 2, 0, z, x0 - DX / 2 + N * DX, 0, z); }
+  const step = maxP > 250 ? 100 : 50;
+  for (let v = step; v <= maxP; v += step) { const y = v * SY; seg.push(x0 - DX / 2, y, z0 - DZ / 2, x0 - DX / 2 + N * DX, y, z0 - DZ / 2); }
+  const gg = new T.BufferGeometry(); gg.setAttribute('position', new T.Float32BufferAttribute(seg, 3)); scene.add(new T.LineSegments(gg, gridM));
+  // colonne con tappo chiaro: altezza = punti dopo quel GP
+  const unit = new T.BoxGeometry(1, 1, 1); unit.translate(0, 0.5, 0); const capG = new T.BoxGeometry(1, 1, 1);
+  const bars = [], pick = [];
+  lanes.forEach((t, li) => {
+    const col = new T.Color(t.color), mine = t.id === me;
+    const mat = new T.MeshStandardMaterial({ color: col, roughness: 0.42, metalness: 0.08, emissive: col, emissiveIntensity: mine ? 0.32 : 0.1, transparent: true });
+    const capM = new T.MeshBasicMaterial({ color: col.clone().lerp(new T.Color(0xffffff), mine ? 0.65 : 0.4), transparent: true });
+    t.cum.forEach((v, k) => {
+      const m = new T.Mesh(unit, mat); m.position.set(x0 + k * DX, 0, z0 + li * DZ); m.scale.set(BW, 0.001, BD);
+      const cap = new T.Mesh(capG, capM); cap.scale.set(BW + 0.8, 1.8, BD + 0.8); cap.position.set(m.position.x, 0, m.position.z);
+      const d = t.day[k] || {};
+      m.userData = { t, html: `<b style="color:${t.color}">${esc(t.name)}</b><br>Dopo ${esc(D.gps[k].name)}: <b>${v}</b> punti${d.pos ? `<br>${d.pos}º di giornata · +${d.mpts || 0}` : ''}` };
+      scene.add(m); scene.add(cap); bars.push({ m, cap, h: Math.max(0.6, v * SY), k, t, mat, capM }); pick.push(m);
     });
-    gps.forEach((g, i) => { const lb = label(LG.calendar[g - 1].code, '#8a93a6', 22); lb.position.set(x0 + i * DX, -10, z0 - 30); world.add(lb); });
-    if (!gps.length) box.insertAdjacentHTML('beforeend', `<div class="msg" data-msg>La stagione parte il ${fmtD(LG.calendar[0].date, { day: 'numeric', month: 'long' })}: qui vedrai la corsa al Mondiale GP per GP, una scia per ogni squadra.</div>`);
-  }
-  function buildCars() {
-    if (!perfReady()) { box.insertAdjacentHTML('beforeend', '<div class="msg" data-msg>Modello delle prestazioni in calcolo: riprova tra poco</div>'); return; }
-    const P = PERF, S = 260, alphas = Object.values(P.teams).filter(Boolean).map(x => x.alpha), aMin = Math.min(...alphas), aMax = Math.max(...alphas);
-    orb.tx = 0; orb.ty = 0; orb.tz = 0; orb.r = 760;
-    const axes = [['pow', new T.Vector3(1, 0, 0), 'Motore e rettilinei'], ['hs', new T.Vector3(0, 1, 0), 'Curve veloci'], ['ls', new T.Vector3(0, 0, 1), 'Curve lente']];
-    for (const [, v, name] of axes) { const g = new T.BufferGeometry().setFromPoints([v.clone().multiplyScalar(-S), v.clone().multiplyScalar(S)]); world.add(new T.Line(g, new T.LineBasicMaterial({ color: 0x3a4257 }))); const lb = label(name + ' ▸ forte', '#c2c8d4', 30); lb.position.copy(v.clone().multiplyScalar(S + 70)); world.add(lb); }
-    world.add(new T.Mesh(new T.SphereGeometry(4, 12, 8), new T.MeshBasicMaterial({ color: 0x5b6375 })));
-    const sc = 520;
-    for (const t of Object.keys(LG.f1teams)) {
-      const m = P.teams[t]; if (!m) continue;
-      const pos = new T.Vector3(-m.beta.pow * sc, -m.beta.hs * sc, -m.beta.ls * sc).clampLength(0, S);
-      const rad = 9 + 22 * (aMax - m.alpha) / ((aMax - aMin) || 1), col = new T.Color(f1t(t).color);
-      const s = new T.Mesh(new T.SphereGeometry(rad, 28, 20), new T.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.2 }));
-      s.position.copy(pos);
-      const strong = Object.entries(m.beta).sort((a, b) => a[1] - b[1]), FTN = { pow: 'motore e rettilinei', hs: 'curve veloci', ls: 'curve lente' };
-      s.userData = { html: `<b>${esc(f1t(t).name)}</b><br>Distacco medio ${nf(m.alpha, 2)}%<br>Forte: ${FTN[strong[0][0]]}<br>Debole: ${FTN[strong[2][0]]}` };
-      world.add(s); pick.push(s);
-      const stem = new T.BufferGeometry().setFromPoints([pos, new T.Vector3(pos.x, -S, pos.z)]); world.add(new T.Line(stem, new T.LineBasicMaterial({ color: col, transparent: true, opacity: 0.35 })));
-      const lb = label(f1t(t).name, f1t(t).color, 26); lb.position.set(pos.x, pos.y + rad + 16, pos.z); world.add(lb);
-    }
-    box.insertAdjacentHTML('beforeend', '<div class="msg" data-msg style="top:auto;bottom:30px;transform:translateX(-50%);font-size:12px">Più grande = più veloce in media · verso la freccia = più forte in quel tipo di pista</div>');
-  }
-  const build = () => { clear(); for (const m of box.querySelectorAll('[data-msg]')) m.remove(); for (const b of box.querySelectorAll('[data-m3]')) b.setAttribute('aria-pressed', b.dataset.m3 === mode); (mode === 'season' ? buildSeason : buildCars)(); place(); };
-  if (mode === 'cars' && !perfReady()) await perfData();
-  build();
-  box.querySelector('.ui').onclick = async e => { const b = e.target.closest('[data-m3]'); if (!b) return; mode = b.dataset.m3; if (mode === 'cars' && !perfReady()) await perfData(); build(); };
-  // rotazione, zoom e passaggio del mouse
-  const tip = box.querySelector('.tip'), ray = new T.Raycaster(), mv = new T.Vector2(); let drag = null, pinch = null;
-  const el = renderer.domElement;
-  el.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, th: orb.th, ph: orb.ph }; orb.auto = false; el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointermove', e => {
-    if (drag) { orb.th = drag.th - (e.clientX - drag.x) * 0.008; orb.ph = Math.max(0.15, Math.min(1.5, drag.ph - (e.clientY - drag.y) * 0.006)); place(); tip.style.display = 'none'; return; }
-    const r = el.getBoundingClientRect(); mv.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mv, cam);
-    const hit = ray.intersectObjects(pick)[0];
-    if (hit) { tip.innerHTML = hit.object.userData.html; tip.style.display = 'block'; tip.style.left = Math.min(r.width - 270, e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px'; } else tip.style.display = 'none';
   });
-  el.addEventListener('pointerup', () => { drag = null; });
-  el.addEventListener('wheel', e => { e.preventDefault(); orb.r = Math.max(220, Math.min(1800, orb.r * (1 + Math.sign(e.deltaY) * 0.08))); orb.auto = false; place(); }, { passive: false });
-  el.addEventListener('touchmove', e => { if (e.touches.length === 2) { const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); if (pinch) { orb.r = Math.max(220, Math.min(1800, orb.r * pinch / d)); place(); } pinch = d; drag = null; } }, { passive: true });
+  // etichette: sigle dei GP davanti, scala dei punti sul fondo, sigla squadra a fine corsia
+  const lab = stage.querySelector('.labels3d'), ticks = []; for (let v = step; v <= maxP; v += step) ticks.push(v);
+  lab.innerHTML = D.gps.map((g, k) => `<div class="l3 gp" data-k="${k}">${esc(g.code)}</div>`).join('') + ticks.map(v => `<div class="l3 ax">${v}</div>`).join('');
+  const gl = [...lab.querySelectorAll('.gp')], al = [...lab.querySelectorAll('.ax')];
+  // torre della classifica a destra, che si riordina durante la riproduzione
+  towerEl.innerHTML = lanes.map((t, i) => `<li data-i="${i}" class="${t.id === me ? 'me' : ''}"><span class="p mono"></span><i style="background:${t.color}"></i><span class="n">${esc(t.name)}</span><span class="d mono"></span><b class="mono"></b></li>`).join('');
+  const rowsEl = [...towerEl.children];
+  // telecamera inquadrata sull'intera scena
+  const orb = { th: -0.62, ph: 1.12, z: 1 };
+  const place = () => {
+    const a = W() / H(), span = Math.max(N * DX, K * DZ * 1.4), need = span / 2 / Math.tan(cam.fov * Math.PI / 360) / Math.min(1.25, a) * 1.12;
+    const r = need * orb.z, cy = HMAX * 0.22;
+    cam.position.set(r * Math.sin(orb.ph) * Math.sin(orb.th), cy + r * Math.cos(orb.ph), r * Math.sin(orb.ph) * Math.cos(orb.th)); cam.lookAt(0, cy, 0);
+  };
+  place();
+  let p = 0, playing = true, focus = null;
+  const range = stage.querySelector('input[type=range]'), stepEl = stage.querySelector('[data-step]'), playB = stage.querySelector('[data-play]'), v = new T.Vector3();
+  const scr = (x, y, z) => { v.set(x, y, z).project(cam); return [(v.x + 1) / 2 * W(), (1 - v.y) / 2 * H(), v.z < 1]; };
+  let lastTower = '';
+  function update() {
+    const kc = Math.max(0, Math.min(N - 1, Math.ceil(p) - 1));
+    stepEl.textContent = p <= 0.001 ? 'Inizio stagione' : `Dopo GP ${kc + 1} di ${N} · ${D.gps[kc].name}`;
+    for (const b of bars) { const f = Math.max(0, Math.min(1, p - b.k)); const e = 1 - Math.pow(1 - f, 3); b.m.scale.y = Math.max(0.001, b.h * e); b.m.visible = b.cap.visible = f > 0; b.cap.position.y = b.h * e + 0.9; const o = focus == null || focus === b.t ? 1 : 0.12; b.mat.opacity = o; b.capM.opacity = o; }
+    const g0 = scr(x0, 0, zEnd + DZ * 0.9), g1 = scr(x0 + DX, 0, zEnd + DZ * 0.9), every = Math.max(1, Math.ceil(30 / Math.max(1, Math.hypot(g1[0] - g0[0], g1[1] - g0[1]))));
+    gl.forEach((el, k) => { const [x, y] = scr(x0 + k * DX, 0, zEnd + DZ * 0.9); el.style.transform = `translate(${x}px,${y}px) translate(-50%,0)`; el.style.opacity = (k % every && k !== N - 1) ? 0 : k < Math.ceil(p) ? 0.95 : 0.3; });
+    al.forEach((el, i) => { const [x, y] = scr(x0 - DX / 2 + N * DX, ticks[i] * SY, z0 - DZ / 2); el.style.transform = `translate(${x + 6}px,${y}px) translate(0,-50%)`; });
+    // classifica al punto della riproduzione
+    const kk = Math.max(0, Math.min(N - 1, Math.floor(p - 1e-6))), f = p <= 0 ? 0 : p >= N ? 1 : Math.min(1, p - kk);
+    const at = lanes.map(t => { const prev = kk > 0 ? t.cum[kk - 1] : 0; return Math.round(prev + (t.cum[kk] - prev) * f); });
+    const ord = at.map((x, i) => i).sort((a, b) => at[b] - at[a] || a - b), sig = at.join(',') + '|' + (focus ? focus.id : '');
+    if (sig !== lastTower) { lastTower = sig; const lead = at[ord[0]];
+      ord.forEach((i, r) => { const el = rowsEl[i]; el.style.transform = `translateY(${r * 100}%)`; el.querySelector('.p').textContent = r + 1; el.querySelector('b').textContent = at[i]; el.querySelector('.d').textContent = r ? '−' + (lead - at[i]) : ''; el.classList.toggle('dim', !!focus && focus !== lanes[i]); }); }
+  }
+  // interazione: ruota, zoom, evidenzia
+  const el = renderer.domElement, tip = stage.querySelector('.tip'), ray = new T.Raycaster(), mv = new T.Vector2(); let drag = null, pinch = null, moved = false;
+  const hitAt = e => { const r = el.getBoundingClientRect(); mv.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mv, cam); return [ray.intersectObjects(pick.filter(m => m.visible))[0], r]; };
+  el.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, th: orb.th, ph: orb.ph }; moved = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    if (drag) { if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) moved = true; orb.th = Math.max(-1.3, Math.min(1.3, drag.th - (e.clientX - drag.x) * 0.006)); orb.ph = Math.max(0.4, Math.min(1.45, drag.ph - (e.clientY - drag.y) * 0.005)); place(); tip.style.display = 'none'; return; }
+    const [hit, r] = hitAt(e);
+    if (hit) { tip.innerHTML = hit.object.userData.html; tip.style.display = 'block'; tip.style.left = Math.min(r.width - 250, e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px'; } else tip.style.display = 'none';
+  });
+  el.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+  el.addEventListener('pointerup', e => { drag = null; if (moved) return; const [hit] = hitAt(e); focus = hit && focus !== hit.object.userData.t ? hit.object.userData.t : null; });
+  el.addEventListener('wheel', e => { e.preventDefault(); orb.z = Math.max(0.45, Math.min(2.2, orb.z * (1 + Math.sign(e.deltaY) * 0.08))); place(); }, { passive: false });
+  el.addEventListener('touchmove', e => { if (e.touches.length === 2) { const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); if (pinch) { orb.z = Math.max(0.45, Math.min(2.2, orb.z * pinch / d)); place(); } pinch = d; drag = null; } }, { passive: true });
   el.addEventListener('touchend', () => { pinch = null; });
-  const ro = new ResizeObserver(() => { renderer.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(box);
-  let raf = 0; const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const loop = () => { if (orb.auto && !reduce) { orb.th += 0.0025; place(); } renderer.render(scene, cam); raf = requestAnimationFrame(loop); };
-  loop();
-  return () => { cancelAnimationFrame(raf); ro.disconnect(); clear(); renderer.dispose(); };
+  rowsEl.forEach((r, i) => { r.onclick = () => { focus = focus === lanes[i] ? null : lanes[i]; }; });
+  range.oninput = () => { p = +range.value; playing = false; playB.textContent = '▶'; };
+  playB.onclick = () => { if (p >= N) p = 0; playing = !playing; playB.textContent = playing ? '❚❚' : '▶'; };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { p = N; playing = false; } else playB.textContent = '❚❚';
+  const ro = new ResizeObserver(() => { renderer.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); place(); }); ro.observe(stage);
+  let raf = 0, last = performance.now();
+  const loop = now => { const dt = Math.min(0.05, (now - last) / 1000); last = now; if (playing) { p = Math.min(N, p + dt * Math.max(1.5, N / 9)); range.value = p; if (p >= N) { playing = false; playB.textContent = '▶'; } } update(); renderer.render(scene, cam); raf = requestAnimationFrame(loop); };
+  raf = requestAnimationFrame(loop);
+  return () => { cancelAnimationFrame(raf); ro.disconnect(); scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); renderer.dispose(); };
 }
 
 // =====================================================================
