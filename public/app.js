@@ -35,7 +35,7 @@ const multVal = lvl => LG.rules.val[lvl || 0];
 
 // ---------- router ----------
 let cleanup = null;
-const routes = { '': dashboard, squadre, squadra, piloti, pilota, classifica, sviluppi, calendario, 'ultimo-gp': ultimo, gp: ultimo, regolamento, formazione, pitwall, utilizzi, motori, finanze };
+const routes = { '': dashboard, prestazioni, squadre, squadra, piloti, pilota, classifica, sviluppi, calendario, 'ultimo-gp': ultimo, gp: ultimo, regolamento, formazione, pitwall, utilizzi, motori, finanze };
 async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
   const h = location.hash.replace(/^#\/?/, '');
@@ -288,15 +288,51 @@ function finance() {
 }
 
 // --- ottimizzatore: simulazione Monte Carlo sull'ordine di passo ---
+let PERF = null, PERFt = 0;
+async function perfData(wait) { if (!PERF || PERF.pending || Date.now() - PERFt > 600e3) { try { PERF = await api('/api/perf'); PERFt = Date.now(); } catch { PERF = { pending: true }; } } return PERF; }
+const perfReady = () => PERF && !PERF.pending && PERF.gp;
 let PACE = {};
 async function paceFor(n) { if (!PACE[n] || Date.now() - PACE[n].t > 300e3) { try { PACE[n] = { t: Date.now(), ...(await api('/api/pace?gp=' + n)) }; } catch { PACE[n] = { t: Date.now(), order: [] }; } } return PACE[n]; }
 function paceOrder(pc) { const codes = Object.keys(LG.drivers); const o = (pc.order || []).filter(c => codes.includes(c)); return o.concat(codes.filter(c => !o.includes(c)).sort((a, b) => valOf(b) - valOf(a))); }
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 let OPT = null;
+// valore atteso di ogni pilota/scuderia in ogni GP rimasto (per il costo opportunità degli utilizzi)
+function seasonValues(n) {
+  const out = { d: {}, t: {} }, codes = Object.keys(LG.drivers), teams = Object.keys(LG.f1teams);
+  for (const g of LG.calendar) {
+    if (g.n < n) continue;
+    const gap = perfReady() ? PERF.gp[g.n].drivers : Object.fromEntries(codes.map(c => [c, -valOf(c) / 10]));
+    const order = codes.slice().sort((a, b) => gap[a] - gap[b]), r = {}; order.forEach((c, i) => { r[c] = i + 1; });
+    const mu = multFor(g.n).mult;
+    const dv = {}; for (const c of codes) dv[c] = (155 - 5 * r[c]) * 0.94 * mu;
+    const tv = {}; for (const t of teams) tv[t] = codes.filter(c => LG.drivers[c].team === t).reduce((s, c) => s + (93 - 3 * r[c]) * 0.94 * mu, 0);
+    const base = (obj, k) => Object.values(obj).sort((a, b) => b - a)[k - 1] || 0, bd = base(dv, 8), bt = base(tv, 4);
+    for (const c of codes) (out.d[c] = out.d[c] || {})[g.n] = dv[c] - bd;
+    for (const t of teams) (out.t[t] = out.t[t] || {})[g.n] = tv[t] - bt;
+  }
+  return out;
+}
+// quanto "costa" usare c adesso: il valore del suo utilizzo futuro che si perde
+function shadowOf(c, n, SV) {
+  const isT = c in LG.f1teams, lim = isT ? LG.rules.limT : LG.rules.limD, used = myTeam().use[c] || 0, U = lim - used - 1;
+  const row = (isT ? SV.t : SV.d)[c] || {}, now = row[n] || 0;
+  const fut = Object.keys(row).map(Number).filter(g => g > n).map(g => ({ g, v: row[g] })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  if (U < 0) return { cost: 0, now, fut };
+  const lost = fut[U];
+  return { cost: lost ? lost.v : 0, at: lost ? lost.g : null, now, best: fut.slice(0, U + 1), fut };
+}
+const KAPPA = 0.8;
 function optimize(n, pc, pu) {
-  const all = paceOrder(pc), key = JSON.stringify([n, all, pu, LG.computed.values, myTeam().use, myTeam().frozen]);
+  const codes = Object.keys(LG.drivers), model = perfReady() ? PERF.gp[n].drivers : null;
+  const fp = pc.gap || null;
+  const m = {};
+  if (model) for (const c of codes) m[c] = fp && fp[c] != null ? 0.6 * model[c] + 0.4 * Math.min(fp[c], 4) : model[c];
+  else { paceOrder(pc).forEach((c, i) => { m[c] = i * 0.15; }); }
+  const all = codes.slice().sort((a, b) => m[a] - m[b]);
+  const mode = localStorage.getItem('ff1mode') || 'season';
+  const key = JSON.stringify([n, m, pu, mode, LG.computed.values, myTeam().use, myTeam().frozen, PJkey]);
   if (OPT && OPT.key === key) return OPT;
-  const N = 3000, R = rng(1234 + n), codes = Object.keys(LG.drivers), m = {}; all.forEach((c, i) => { m[c] = i * 0.15; });
+  const N = 3000, R = rng(1234 + n);
   const g = () => { let u = 0; while (!u) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
   const P = {}, T = {}; for (const c of codes) P[c] = new Float32Array(N); for (const t in LG.f1teams) T[t] = new Float32Array(N);
   for (let s = 0; s < N; s++) {
@@ -304,24 +340,27 @@ function optimize(n, pc, pu) {
     const F = {}; codes.map(c => [c, (R() < 0.06 ? 100 : 0) + m[c] + g() * 0.55]).sort((a, b) => a[1] - b[1]).forEach((x, i) => { F[x[0]] = i + 1; });
     for (const c of codes) { const q = Q[c], f = F[c]; P[c][s] = 52 - 2 * q + 103 - 3 * f + 3 * Math.max(0, q - f); const t = LG.drivers[c].team; if (T[t]) T[t][s] += 31 - q + 62 - 2 * f; }
   }
-  const me = myTeam(), mu = multFor(n, pu);
+  const me = myTeam(), mu = multFor(n, pu), SV = seasonValues(n), sh = {};
+  for (const c of [...codes, ...Object.keys(LG.f1teams)]) sh[c] = shadowOf(c, n, SV);
   const okD = codes.filter(c => !me.blocked.includes(c) && (me.use[c] || 0) < LG.rules.limD), okT = Object.keys(LG.f1teams).filter(t => !me.blocked.includes(t) && (me.use[t] || 0) < LG.rules.limT);
   const res = [];
   for (let i = 0; i < okD.length; i++) for (let j = i + 1; j < okD.length; j++) for (const t of okT) {
     const a = okD[i], b = okD[j], cr = credit(a) + credit(b) + credit(t); if (cr > LG.rules.cap + 1e-9) continue;
     let sum = 0; for (let s = 0; s < N; s++) sum += P[a][s] + P[b][s] + T[t][s];
-    res.push({ a, b, t, cr, mean: sum / N * mu.mult });
+    const mean = sum / N * mu.mult, cost = KAPPA * (sh[a].cost + sh[b].cost + sh[t].cost);
+    res.push({ a, b, t, cr, mean, cost, season: mean - cost });
   }
-  res.sort((x, y) => y.mean - x.mean);
+  res.sort((x, y) => mode === 'season' ? y.season - x.season : y.mean - x.mean);
   const buf = new Float32Array(N);
   for (const r of res.slice(0, 40)) { for (let s = 0; s < N; s++) buf[s] = (P[r.a][s] + P[r.b][s] + T[r.t][s]) * mu.mult; const srt = Array.from(buf).sort((x, y) => x - y); r.p10 = srt[Math.floor(N * .1)]; r.p90 = srt[Math.floor(N * .9)]; }
-  OPT = { key, n, res, mu, P, T, N, all, bestP10: res.length ? Math.max(...res.slice(0, 40).map(r => r.p10)) : 0 };
+  OPT = { key, n, res, mu, P, T, N, all, sh, mode, model: !!model, fp: !!fp, bestP10: res.length ? Math.max(...res.slice(0, 40).map(r => r.p10)) : 0 };
   return OPT;
 }
 function comboStats(a, b, t, mult) { const O = OPT; if (!O || !O.P[a] || !O.P[b] || !O.T[t]) return null; const buf = new Float32Array(O.N); let s = 0; for (let k = 0; k < O.N; k++) { const v = (O.P[a][k] + O.P[b][k] + O.T[t][k]) * mult; buf[k] = v; s += v; } const srt = Array.from(buf).sort((x, y) => x - y); return { mean: s / O.N, p10: srt[Math.floor(O.N * .1)], p90: srt[Math.floor(O.N * .9)] }; }
 function prosCons(r, i) {
   const O = OPT, me = myTeam(), pro = [], con = [], pr = c => O.all.indexOf(c) + 1, top = O.res[0];
-  if (i === 0) pro.push('Media più alta di tutte le combinazioni legali'); else if (top) con.push(`${nf(top.mean - r.mean, 0)} punti sotto la migliore in media`);
+  const ss = O.mode === 'season' && r.season != null;
+  if (i === 0) pro.push(ss ? 'La migliore per la stagione: tanti punti senza sprecare utilizzi' : 'Media più alta di tutte le combinazioni legali'); else if (top) { const d = Math.round(ss ? top.season - r.season : top.mean - r.mean); if (d > 0) con.push(`${d} ${d === 1 ? 'punto' : 'punti'}${ss ? ' di stagione' : ''} sotto la migliore${ss ? '' : ' in media'}`); }
   if (r.p10 != null) { if (r.p10 >= O.bestP10 - 3) pro.push('Tra le più solide nello scenario peggiore'); else if (r.p10 < O.bestP10 - 15) con.push('Più esposta a una giornata storta'); }
   const left = LG.rules.cap - r.cr; if (left >= 2) pro.push(`Avanzano ${nf(left)} crediti: +${nf(Math.min(5, left / 2), 2)} mln`); else if (left < 0.3 && left >= 0) con.push('Margine crediti quasi nullo');
   const ta = LG.drivers[r.a].team, tb = LG.drivers[r.b].team;
@@ -331,7 +370,14 @@ function prosCons(r, i) {
   if ((me.use[r.t] || 0) === LG.rules.limT - 1) con.push(`Ultimo utilizzo di ${f1t(r.t).name}`);
   for (const c of [r.a, r.b, r.t]) if (me.frozen[c] != null && me.frozen[c] < valOf(c) - 0.05) pro.push(`${nm(c)} a valore congelato (${nf(me.frozen[c])} invece di ${nf(valOf(c))})`);
   const brk = Object.keys(me.frozen).filter(c => ![r.a, r.b, r.t].includes(c)); if (brk.length) con.push(`Rompe il contratto di ${brk.map(nm).join(', ')}: 4 mln ciascuno`);
-  return { pro: pro.slice(0, 4), con: con.slice(0, 5) };
+  // pista: punti forti e deboli delle macchine scelte
+  const notes = perfReady() ? PERF.gp[O.n].notes : {};
+  for (const t of new Set([LG.drivers[r.a].team, LG.drivers[r.b].team, r.t])) { const x = notes[t]; if (x) (x.fit < 0 ? pro : con).unshift(x.text); }
+  // utilizzi: conviene usarlo adesso o tenerlo per dopo?
+  for (const c of [r.a, r.b, r.t]) { const s = O.sh[c]; if (!s) continue;
+    if (s.cost * KAPPA >= 3 && s.at) con.push(`Usare ${nm(c)} qui costa ≈${nf(s.cost * KAPPA, 0)} punti di stagione: il suo utilizzo rende di più in ${LG.calendar[s.at - 1].name}`);
+    else if (s.now > 5 && s.cost === 0 && s.fut.length) pro.push(`${nm(c)}: questo è tra i suoi GP migliori rimasti, l'utilizzo è ben speso`); }
+  return { pro: pro.slice(0, 5), con: con.slice(0, 6) };
 }
 
 // =====================================================================
@@ -397,17 +443,18 @@ const BLD = { n: null, p: [], t: null, c: {}, pu: 0 };
 async function formazione(_, q) {
   const g = nextGP(), n = g.n, me = myTeam();
   if (BLD.n !== n) { const l = myLineup(n); BLD.n = n; BLD.p = l ? [l.p1, l.p2] : []; BLD.t = l ? l.t : null; BLD.c = l ? { [l.p1]: l.c1 || 1, [l.p2]: l.c2 || 1, [l.t]: l.ct || 1 } : {}; BLD.pu = l ? +l.pu : 0; }
-  app.innerHTML = '<div class="empty"><span class="spin"></span> Simulo le combinazioni…</div>';
-  const pc = await paceFor(n);
+  app.innerHTML = '<div class="empty"><span class="spin"></span> Simulo le combinazioni e leggo le prestazioni delle macchine…</div>';
+  const [pc] = await Promise.all([paceFor(n), perfData()]);
   const pu = BLD.pu || puFor(n);
   const O = optimize(n, pc, pu);
   const sel = +(q.get('team') || 0);
-  app.innerHTML = `<div class="head"><div><div class="kick">GP ${n} · ${esc(g.name)} · ${fmtD(g.date, { day: 'numeric', month: 'long' })}</div><h2>Formazione</h2></div><div style="display:flex;gap:8px;flex-wrap:wrap">${compChip(g.comp, g.assumed)}<span class="chip">Passo: ${pc.source ? esc(pc.source) : 'ordine dei valori'}</span></div></div>
+  app.innerHTML = `<div class="head"><div><div class="kick">GP ${n} · ${esc(g.name)} · ${fmtD(g.date, { day: 'numeric', month: 'long' })}</div><h2>Formazione</h2></div><div style="display:flex;gap:8px;flex-wrap:wrap">${compChip(g.comp, g.assumed)}<span class="chip">Passo: ${O.model ? `modello su ${PERF.races} gare${O.fp ? ' + ' + esc(pc.source) : ''}` : pc.source ? esc(pc.source) : 'ordine dei valori'}</span></div></div>
+  <div class="card" style="padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="small mute">Ordina i consigli</span><button class="chipbtn" data-mode="season" aria-pressed="${O.mode === 'season'}">Per la stagione</button><button class="chipbtn" data-mode="gp" aria-pressed="${O.mode !== 'season'}">Solo questo GP</button><span class="small mute">${O.mode === 'season' ? 'Toglie ai punti attesi il valore degli utilizzi che sprechi: un pilota forte usato dove rende poco costa i punti che farebbe più avanti.' : 'Massimizza solo i punti di questo GP.'}${O.model ? '' : ' Il modello di prestazioni è ancora in calcolo: per ora uso i valori.'}</span><a class="small" href="#/prestazioni" style="margin-left:auto">Come vanno le macchine →</a></div>
   <div class="card" id="bld"><div class="head"><div><h3>La tua formazione</h3><div class="small mute" id="bSub"></div></div><div style="display:flex;gap:8px"><button class="btn" id="bClear">Svuota</button><button class="btn pri" id="bSave">Salva formazione</button></div></div>
     <div class="slots" id="bSlots"></div><div class="grid g4" id="bStats" style="margin-top:12px"></div><div class="pc" id="bPc"></div>
     <div class="sec" style="margin-top:18px"><div class="small mute" style="margin-bottom:6px">Piloti dal più veloce · il numero è il valore in crediti</div><div class="pick" id="pickD"></div><div class="small mute" style="margin:14px 0 6px">Scuderie</div><div class="pick" id="pickT"></div></div></div>
   <h3 class="sec" style="margin-bottom:12px">Le migliori combinazioni legali <span class="small mute">· ${O.res.length} possibili · simulazione di 3000 gare</span></h3>
-  <div class="grid g2" id="fList">${O.res.slice(0, 8).map((r, i) => { const pcn = prosCons(r, i); return `<div class="card"><div class="head" style="margin-bottom:6px"><div><div class="small mute">${i + 1}ª</div><div style="font:900 20px/1.2 var(--font)">${esc(lastName(r.a))} · ${esc(lastName(r.b))} · ${esc(f1t(r.t).name)}</div><div class="small mute">${nf(r.cr)} crediti · 10% peggiore ${nf(r.p10, 0)}</div></div><div class="r"><div class="mono" style="font-size:26px;font-weight:700">${nf(r.mean, 0)}</div><button class="btn" data-use="${r.a},${r.b},${r.t}" style="min-height:36px">Prova</button></div></div><div class="pc"><div><b class="ok">Pro</b><ul>${pcn.pro.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div><div><b class="bad">Contro</b><ul>${pcn.con.map(x => `<li>${esc(x)}</li>`).join('') || '<li>–</li>'}</ul></div></div></div>`; }).join('') || '<div class="empty">Nessuna combinazione legale sotto i 62 crediti</div>'}</div>
+  <div class="grid g2" id="fList">${O.res.slice(0, 8).map((r, i) => { const pcn = prosCons(r, i); return `<div class="card"><div class="head" style="margin-bottom:6px"><div><div class="small mute">${i + 1}ª</div><div style="font:900 20px/1.2 var(--font)">${esc(lastName(r.a))} · ${esc(lastName(r.b))} · ${esc(f1t(r.t).name)}</div><div class="small mute">${nf(r.cr)} crediti · 10% peggiore ${nf(r.p10, 0)} · utilizzi −${nf(r.cost, 0)}</div></div><div class="r"><div class="mono" style="font-size:26px;font-weight:700" title="punti attesi in questo GP">${nf(r.mean, 0)}</div><div class="small mute">stagione ${nf(r.season, 0)}</div><button class="btn" data-use="${r.a},${r.b},${r.t}" style="min-height:36px">Prova</button></div></div><div class="pc"><div><b class="ok">Pro</b><ul>${pcn.pro.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div><div><b class="bad">Contro</b><ul>${pcn.con.map(x => `<li>${esc(x)}</li>`).join('') || '<li>–</li>'}</ul></div></div></div>`; }).join('') || '<div class="empty">Nessuna combinazione legale sotto i 62 crediti</div>'}</div>
   <div class="card sec"><div class="head"><h3>Formazioni degli avversari</h3><span class="small mute">Inseriscile quando le vedi: utilizzi, contratti, motori e classifiche si aggiornano da soli</span></div>
     <div class="grid g4" style="gap:8px;align-items:end"><div><label for="oTeam">Squadra</label><select id="oTeam">${LG.teams.filter(t => t.id !== me.id).map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
     <div><label for="oGp">GP</label><select id="oGp">${LG.calendar.map(x => `<option value="${x.n}" ${x.n === n ? 'selected' : ''}>${x.n}. ${esc(x.name)}</option>`).join('')}</select></div>
@@ -423,7 +470,7 @@ async function formazione(_, q) {
     $('#bSlots').innerHTML = slot('Pilota 1', a) + slot('Pilota 2', b) + slot('Scuderia', t) + `<div class="slot f"><div class="small mute">Power unit</div><select id="bPu">${Array.from({ length: pj.K }, (_, i) => i + 1).map(k => `<option value="${k}" ${pu2 === k ? 'selected' : ''}>PU ${k}${k === pj.plan[n - 1] ? ' · consigliata' : ''}</option>`).join('')}</select><div class="small" style="margin-top:auto">${m2.use}º utilizzo · moltiplicatore <b>${nf(m2.mult, 2)}</b>${m2.use === 1 && m2.k >= 4 ? ' · <span class="warn">−5 pos.</span>' : ''}</div></div>`;
     const sel2 = [a, b, t].filter(Boolean), full = !!(a && b && t), cr = sel2.reduce((s, c) => s + credit(c), 0), sal = sel2.reduce((s, c) => s + salary(c, credit(c)), 0);
     const stt = full ? comboStats(a, b, t, m2.mult) : null, rank = full ? O.res.findIndex(r => ((r.a === a && r.b === b) || (r.a === b && r.b === a)) && r.t === t) : -1, best = O.res[0];
-    $('#bStats').innerHTML = [['Crediti', `${nf(cr)}<span class="mute" style="font-size:18px"> / ${LG.rules.cap}</span>`, `<div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, cr / LG.rules.cap * 100).toFixed(1)}%;background:${cr > LG.rules.cap + 1e-9 ? 'var(--bad)' : 'var(--red)'}"></i></div><div style="margin-top:4px">${cr <= LG.rules.cap + 1e-9 ? `avanzano ${nf(LG.rules.cap - cr)} · +${nf(Math.min(5, (LG.rules.cap - cr) / 2), 2)} mln` : 'sforamento: multa'}</div>`], ['Punti attesi', stt ? nf(stt.mean, 0) : '–', stt ? `10% peggiore ${nf(stt.p10, 0)} · migliore ${nf(stt.p90, 0)}` : 'completa la formazione'], ['Tra le legali', rank >= 0 ? `${rank + 1}ª` : '–', rank >= 0 ? `su ${O.res.length}${rank && best ? ` · ${nf(best.mean - stt.mean, 0)} sotto la migliore` : ' · la migliore'}` : full ? 'non legale o fuori tetto' : ''], ['Stipendi', nf(sal, 2) + '<span class="mute" style="font-size:18px"> mln</span>', 'per questo GP']].map(k => `<div class="card kpi" style="padding:12px 14px"><div class="l">${k[0]}</div><div class="n" style="font-size:30px">${k[1]}</div><div class="small mute">${k[2]}</div></div>`).join('');
+    $('#bStats').innerHTML = [['Crediti', `${nf(cr)}<span class="mute" style="font-size:18px"> / ${LG.rules.cap}</span>`, `<div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, cr / LG.rules.cap * 100).toFixed(1)}%;background:${cr > LG.rules.cap + 1e-9 ? 'var(--bad)' : 'var(--red)'}"></i></div><div style="margin-top:4px">${cr <= LG.rules.cap + 1e-9 ? `avanzano ${nf(LG.rules.cap - cr)} · +${nf(Math.min(5, (LG.rules.cap - cr) / 2), 2)} mln` : 'sforamento: multa'}</div>`], ['Punti attesi', stt ? nf(stt.mean, 0) : '–', stt ? `10% peggiore ${nf(stt.p10, 0)} · migliore ${nf(stt.p90, 0)}<br>costo utilizzi −${nf(KAPPA * ((O.sh[a] || {}).cost + (O.sh[b] || {}).cost + (O.sh[t] || {}).cost), 0)}` : 'completa la formazione'], ['Tra le legali', rank >= 0 ? `${rank + 1}ª` : '–', rank >= 0 ? `su ${O.res.length}${rank && best ? ` · ${nf(best.mean - stt.mean, 0)} sotto la migliore` : ' · la migliore'}` : full ? 'non legale o fuori tetto' : ''], ['Stipendi', nf(sal, 2) + '<span class="mute" style="font-size:18px"> mln</span>', 'per questo GP']].map(k => `<div class="card kpi" style="padding:12px 14px"><div class="l">${k[0]}</div><div class="n" style="font-size:30px">${k[1]}</div><div class="small mute">${k[2]}</div></div>`).join('');
     const probs = []; for (const c of sel2) { if (me.blocked.includes(c)) probs.push(`${nm(c)} bloccato dopo il contratto: punti dimezzati`); if ((me.use[c] || 0) >= (c in LG.f1teams ? LG.rules.limT : LG.rules.limD)) probs.push(`${nm(c)} ha finito gli utilizzi: punti dimezzati`); }
     let pcn = { pro: [], con: [] }; if (full && stt) { pcn = prosCons({ a, b, t, cr, mean: stt.mean, p10: stt.p10 }, rank >= 0 ? rank : 1); if (rank < 0) { pcn.pro = pcn.pro.filter(x => !x.startsWith('Media')); pcn.con = pcn.con.filter(x => !/sotto la migliore/.test(x)); } }
     pcn.con = probs.concat(pcn.con);
@@ -442,6 +489,7 @@ async function formazione(_, q) {
     if (bx) { const c = bx.dataset.bx; if (BLD.t === c) BLD.t = null; else BLD.p = BLD.p.filter(y => y !== c); draw(); }
     if (us) { const [a, b, tt] = us.dataset.use.split(','); BLD.p = [a, b]; BLD.t = tt; draw(); $('#bld').scrollIntoView({ behavior: 'smooth' }); }
     if (dl) saveLineup({ gp: n, team: +dl.dataset.del, remove: true }, 'Formazione tolta');
+    const md = t.closest('[data-mode]'); if (md) { localStorage.setItem('ff1mode', md.dataset.mode); OPT = null; formazione(_, q); }
   };
   app.onchange = e => { const t = e.target; if (t.dataset.bc) { BLD.c[t.dataset.bc] = +t.value; draw(); } if (t.id === 'bPu') { BLD.pu = +t.value; draw(); } };
   cleanup = () => { app.onclick = null; app.onchange = null; };
@@ -453,6 +501,30 @@ async function formazione(_, q) {
 async function saveLineup(b, msg) {
   try { const r = await api('/api/lineup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); toast(`✓ ${msg}${r.warn && r.warn.length ? '<br>' + r.warn.map(esc).join('<br>') : ''}${r.persisted === false ? '<br><span class="warn">Salvata solo sul server: si perde al prossimo riavvio finché manca il token GitHub</span>' : ''}`, 6000); await league(true); PJ = null; OPT = null; route(); }
   catch (e) { toast('⚠ ' + esc(e.message)); }
+}
+
+// =====================================================================
+// PRESTAZIONI: come vanno le macchine per tipo di pista
+// =====================================================================
+async function prestazioni(arg) {
+  app.innerHTML = '<div class="empty"><span class="spin"></span> Analizzo le gare: la prima volta può servire mezzo minuto…</div>';
+  const P = await perfData();
+  if (!perfReady()) { app.innerHTML = `<div class="head"><div><div class="kick">Prestazioni</div><h2>Modello in calcolo</h2></div></div><div class="empty">Sto leggendo le gare da OpenF1. Riprova tra un minuto. <button class="btn" onclick="location.reload()">Ricarica</button></div>`; return; }
+  const n = +arg || LG.computed.next || 1, g = LG.calendar[n - 1], F = P.gp[n], FT = { pow: 'Motore e rettilinei', hs: 'Curve veloci', ls: 'Curve lente e trazione' };
+  const teams = Object.keys(LG.f1teams).filter(t => P.teams[t]).sort((a, b) => P.teams[a].alpha - P.teams[b].alpha);
+  const bar = v => { const w = Math.min(50, Math.abs(v) * 40); return `<div style="position:relative;height:10px;background:var(--card2);border-radius:5px"><i style="position:absolute;top:0;bottom:0;${v < 0 ? `right:50%;width:${w}%;background:var(--ok)` : `left:50%;width:${w}%;background:var(--bad)`};border-radius:5px"></i><i style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--dim)"></i></div>`; };
+  const order = Object.keys(F.drivers).sort((a, b) => F.drivers[a] - F.drivers[b]);
+  app.innerHTML = `<div class="head"><div><div class="kick">Modello su ${P.races} gare${P.races27 ? ` (${P.races27} del ${LG.season})` : ` del ${LG.season - 1}`}</div><h2>Prestazioni</h2></div><select id="prGp" style="width:auto">${LG.calendar.map(x => `<option value="${x.n}" ${x.n === n ? 'selected' : ''}>${x.n}. ${esc(x.name)}</option>`).join('')}</select></div>
+  <div class="grid g2" style="align-items:start">
+    <div class="card"><div class="head" style="margin-bottom:8px"><h3>${esc(g.name)}: com'è la pista</h3>${compChip(g.comp, g.assumed)}</div>
+      ${Object.entries(F.profile).map(([k, v]) => `<div style="margin:8px 0"><div class="small mute" style="display:flex;justify-content:space-between"><span>${FT[k]}</span><span>${Math.round(v * 100)}%</span></div><div class="bar"><i style="width:${v * 100}%"></i></div></div>`).join('')}
+      <h3 style="margin-top:16px">Chi è favorito, chi no</h3><ul style="margin:8px 0 0;padding-left:18px">${Object.values(F.notes).sort((a, b) => a.fit - b.fit).map(x => `<li style="margin:5px 0" class="${x.fit < 0 ? 'ok' : 'warn'}">${esc(x.text)}</li>`).join('') || '<li class="mute">Pista nella media: nessuna macchina particolarmente avvantaggiata</li>'}</ul></div>
+    <div class="card scroll"><h3>Ordine previsto</h3><table style="margin-top:8px"><tbody>${order.map((c, i) => `<tr class="${myLineup(n) && [myLineup(n).p1, myLineup(n).p2].includes(c) ? 'me' : ''}"><td class="mono dim">${i + 1}</td><td><span class="dot" style="background:${f1t(LG.drivers[c].team).color}"></span> <a href="#/pilota/${c}" style="text-decoration:none;font-weight:700">${esc(drvName(c))}</a></td><td class="small dim">${esc(f1t(LG.drivers[c].team).name)}</td><td class="r mono small">${i ? '+' + nf(F.drivers[c] - F.drivers[order[0]], 2) + '%' : 'riferimento'}</td></tr>`).join('')}</tbody></table></div>
+  </div>
+  <div class="card scroll sec"><h3>Punti forti e deboli delle macchine</h3><div class="small mute" style="margin:4px 0 10px">Distacco medio dal più veloce e quanto cambia sui tre tipi di pista: verde = va più forte dove quella caratteristica conta di più, rosso = va più piano</div>
+    <table><thead><tr><th>Scuderia</th><th class="r">Distacco medio</th>${Object.values(FT).map(f => `<th style="min-width:130px">${f}</th>`).join('')}<th class="r">A ${esc(g.code)}</th></tr></thead><tbody>${teams.map(t => { const m = P.teams[t]; return `<tr><td><span class="dot" style="background:${f1t(t).color}"></span> <a href="#/pilota/${t}" style="text-decoration:none;font-weight:700">${esc(f1t(t).name)}</a></td><td class="r mono">${nf(m.alpha, 2)}%</td>${['pow', 'hs', 'ls'].map(k => `<td>${bar(m.beta[k])}</td>`).join('')}<td class="r mono">${nf(F.teams[t], 2)}%</td></tr>`; }).join('')}</tbody></table>
+    <p class="note">Calcolato dal passo in qualifica (miglior giro) e in gara (mediana dei giri puliti). La seconda metà del ${LG.season - 1} pesa di più; ogni gara ${LG.season} pesa il doppio e fa contare sempre meno l'anno prima. I profili delle piste sono stime e si possono correggere.</p></div>`;
+  $('#prGp').onchange = () => { location.hash = '#/prestazioni/' + $('#prGp').value; };
 }
 
 // =====================================================================

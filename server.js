@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const store = require('./lib/store');
 const f1 = require('./lib/f1');
 const lg = require('./lib/league');
+const perf = require('./lib/perf');
 
 const PUB = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
@@ -123,7 +124,7 @@ async function pace(n) {
       const { byNum } = f1.driverMap(L, drv); const best = {};
       for (const l of laps) if (l.lap_duration && !l.is_pit_out_lap) { const c = byNum[l.driver_number] && byNum[l.driver_number].code; if (c && (!best[c] || l.lap_duration < best[c])) best[c] = l.lap_duration; }
       const order = Object.keys(best).sort((a, b) => best[a] - best[b]);
-      if (order.length >= 10) return { order, best, source: `${s.session_name} · ${s.country_name}` };
+      if (order.length >= 10) { const b0 = best[order[0]]; const gap = Object.fromEntries(order.map(c => [c, (best[c] / b0 - 1) * 100])); return { order, best, gap, source: `${s.session_name} · ${s.country_name}` }; }
     }
   } catch { /* nessun dato: si usa l'ordine dei valori */ }
   return { order: [], source: null };
@@ -217,6 +218,12 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true, persisted: s.persisted });
     }
     if (p === '/api/pace') return send(res, 200, await pace(+Q.get('gp')));
+    if (p === '/api/perf') {
+      const L = store.get();
+      const M = await Promise.race([perf.model(L), new Promise(r => setTimeout(() => r(null), 20e3))]).catch(() => null);
+      if (!M) return send(res, 200, { pending: true, status: perf.status() });
+      return send(res, 200, { status: perf.status(), teams: M.teams, drivers: M.drivers, races: M.races, races27: M.races27, built: M.built, gp: perf.forecast(L, M), feat: perf.FEAT_IT });
+    }
     if (p === '/api/export.csv') {
       const S = await seasonCalc(); const L = store.get();
       const lines = ['GP;Squadra;Piloti;Scuderia;Base;Moltiplicatore;Punti;Posizione;PuntiMondiale'];
@@ -278,6 +285,7 @@ if (require.main === module) {
         const lv = await live(race.session_key, race.date_end);
         const fr = await f1.frames(race.session_key, new Date(Date.parse(race.date_start) + 20 * 60e3).toISOString());
         const me = lv.cars.find(c => c.code === 'LAW') || lv.cars[0];
+        perf.model(store.get()).then(M => { const g = perf.predict(store.get(), M, store.get().calendar[1]); const top = Object.keys(g.teams).sort((a, b) => g.teams[a] - g.teams[b]); console.log(`[perf] ${M.races} gare · ${store.get().calendar[1].name}: ${top.map(t => t + ' ' + g.teams[t].toFixed(2)).join(', ')} · Ferrari beta ${JSON.stringify(M.teams.FER && M.teams.FER.beta)} · note ${Object.values(g.notes).map(n => n.text).slice(0, 3).join(' | ')}${M.lastErr ? ' · errore ' + M.lastErr : ''}`); }).catch(e => console.log('[perf] errore', e.message));
         console.log(`[selftest] fanta ${lv.fanta ? lv.fanta.day.filter(r => r.score != null).map(r => r.name + ' ' + r.score).join(', ') : 'assente'} · qualifica ${lv.fanta && lv.fanta.detail ? Object.values(lv.fanta.detail).filter(d => d.q).length : 0} piloti · ${me.code}: ${me.stops} soste, strategia ${me.plan}, passo ${me.pace && me.pace.toFixed(3)}, stint ${me.stints.map(s => s.c).join('>')} · fotogrammi ${Object.keys(fr.frames).length} auto · bandiera ${lv.flag} · meteo ${lv.weather ? lv.weather.track + '° pista, pioggia ' + lv.weather.rain : 'assente'} · radio ${lv.radios.length} · fuori: ${lv.cars.filter(c => c.out).map(c => c.code + ' ' + c.status + ' (' + c.note + ')').join(', ') || 'nessuno'}`);
       } catch (e) { console.log('[selftest] errore', e.message); }
     })();

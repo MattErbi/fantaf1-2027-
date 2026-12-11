@@ -70,6 +70,11 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
     assert.ok(!r.j.cars.find(x => x.code === 'LIN').out, 'LIN ancora in gara al giro 10');
     const c = r.j.cars.find(x => x.code === 'PIA'); assert.strictEqual(c.compound, 'MEDIUM'); assert.strictEqual(c.stops, 0); assert.ok(c.plan >= 1);
   });
+  await t('/api/perf: modello costruito, previsione per ogni GP con note', async () => {
+    const r = await get('/api/perf'); assert.ok(!r.j.pending, 'pronto'); assert.ok(r.j.races >= 1);
+    assert.ok(r.j.teams.MER && typeof r.j.teams.MER.alpha === 'number'); assert.strictEqual(Object.keys(r.j.gp).length, 24);
+    const g2 = r.j.gp[2]; assert.ok(Object.keys(g2.drivers).length === 22); assert.ok(g2.profile.pow > 0.5, 'Jeddah veloce');
+  });
   await t('/api/track: contorno del tracciato', async () => { const r = await get('/api/track?session=' + mock.RACE); assert.ok(r.j.points.length > 60, 'punti ' + r.j.points.length); });
   await t('/api/frames: un minuto di posizioni', async () => { const r = await get(`/api/frames?session=${mock.RACE}&t=${new Date(mock.start + 125e3).toISOString()}`); const k = Object.keys(r.j.frames); assert.ok(k.length >= 20); });
   await t('accesso con password: senza cookie 401, con password giusta entra', async () => {
@@ -103,9 +108,13 @@ let ok = 0; const t = (name, fn) => Promise.resolve().then(fn).then(() => { ok++
   const pages = { '': 'Avversari', squadre: 'Imperium F1 Team', 'squadra/9': 'Pitwall di IMP', 'squadra/5': 'Inserisci formazione', classifica: 'Classifica', sviluppi: 'Il tuo piano', calendario: 'Abu Dhabi', 'ultimo-gp': 'Nessun GP corso', regolamento: 'Power unit', formazione: 'Le migliori combinazioni', piloti: 'Scuderie', 'pilota/VER': 'Utilizzi per squadra', 'pilota/MER': 'Chi l\'ha schierato', utilizzi: 'Power unit', motori: 'Punti persi stimati', finanze: 'Saldo attuale' };
   for (const [p, want] of Object.entries(pages)) await t('pagina #/' + p, async () => { w.location.hash = '#/' + p; await wait(400); assert.ok(txt().includes(want), txt().slice(0, 200)); assert.ok(!/Qualcosa non va/.test(txt()), txt().slice(0, 200)); });
   await t('dashboard: moltiplicatore, budget, avvisi', async () => { w.location.hash = '#/'; await wait(500); const x = txt(); assert.ok(/Moltiplicatore/.test(x) && /Budget/.test(x) && /Prossimo sviluppo/.test(x) && /Telaio 0→1/.test(x), x.slice(0, 300)); });
+  await t('prestazioni: profilo pista e ordine previsto', async () => { w.location.hash = '#/prestazioni/2'; await wait(800); const x = txt(); assert.ok(/Motore e rettilinei/.test(x) && /Ordine previsto/.test(x), x.slice(0, 200)); });
   await t('formazione: ottimizzatore, costruttore e salvataggio', async () => {
     w.location.hash = '#/formazione'; await wait(1500); const d = w.document;
     assert.ok(d.querySelectorAll('#fList .card').length >= 4, 'combinazioni');
+    assert.ok(/stagione/.test(d.getElementById('fList').textContent) && /utilizzi −/.test(d.getElementById('fList').textContent), 'costo utilizzi');
+    d.querySelector('[data-mode="gp"]').click(); await wait(1200); assert.ok(d.querySelector('[data-mode="gp"]').getAttribute('aria-pressed') === 'true');
+    d.querySelector('[data-mode="season"]').click(); await wait(1200);
     d.querySelector('[data-use]').click(); await wait(50);
     assert.ok(/Punti attesi/.test(d.getElementById('bStats').textContent) && /1ª/.test(d.getElementById('bStats').textContent), d.getElementById('bStats').textContent);
     d.getElementById('bSave').click(); await wait(1500);
