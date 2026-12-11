@@ -3,7 +3,7 @@
 const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
 const tmp = path.join(os.tmpdir(), 'league-test.json');
 fs.copyFileSync(path.join(__dirname, '..', 'data', 'league.json'), tmp);
-process.env.DATA_FILE = tmp; process.env.ADMIN_KEY = 'adm-key-123'; process.env.TEAM_PINS = '{"9":"4321"}';
+process.env.DATA_FILE = tmp; process.env.PERF_PREV_FILE = path.join(os.tmpdir(), 'perf-prev-test.json'); try { fs.unlinkSync(process.env.PERF_PREV_FILE); } catch {} process.env.OPENF1_PER_MIN = '100000'; process.env.ADMIN_KEY = 'adm-key-123'; process.env.TEAM_PINS = '{"9":"4321"}';
 const mock = require('./mock');
 const f1 = require('../lib/f1'); f1.setFetch(mock.fakeFetch);
 const lg = require('../lib/league');

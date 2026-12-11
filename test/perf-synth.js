@@ -2,6 +2,8 @@
 // Verifica del modello di prestazioni con dati sintetici: Ferrari forte in curve lente e debole sui rettilinei,
 // Mercedes forte sui rettilinei. Il modello deve ritrovarlo e consigliare di conseguenza.
 const assert = require('assert');
+process.env.PERF_PREV_FILE = require('os').tmpdir() + '/perf-prev-synth.json'; try { require('fs').unlinkSync(process.env.PERF_PREV_FILE); } catch {}
+process.env.OPENF1_PER_MIN = '100000';
 const f1 = require('../lib/f1'), perf = require('../lib/perf');
 const L = JSON.parse(require('fs').readFileSync(__dirname + '/../data/league.json', 'utf8'));
 const circuits = [['Sakhir', 'BAH'], ['Jeddah', 'SAU'], ['Monaco', 'MON'], ['Monza', 'ITA'], ['Singapore', 'SGP'], ['Silverstone', 'UK'], ['Hungaroring', 'HUN'], ['Las Vegas', 'LAS'], ['Suzuka', 'JAP'], ['Baku', 'AZE'], ['Spa-Francorchamps', 'BEL'], ['Marina Bay', 'SGP']];
