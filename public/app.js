@@ -516,7 +516,7 @@ async function prestazioni(arg) {
   </div>
   <div class="card scroll sec"><h3>Punti forti e deboli delle macchine</h3><div class="small mute" style="margin:4px 0 10px">Distacco medio dal più veloce e quanto cambia sui tre tipi di pista: verde = va più forte dove quella caratteristica conta di più, rosso = va più piano</div>
     <table><thead><tr><th>Scuderia</th><th class="r">Distacco medio</th>${Object.values(FT).map(f => `<th style="min-width:130px">${f}</th>`).join('')}<th class="r">A ${esc(g.code)}</th></tr></thead><tbody>${teams.map(t => { const m = P.teams[t]; return `<tr><td><span class="dot" style="background:${f1t(t).color}"></span> <a href="#/pilota/${t}" style="text-decoration:none;font-weight:700">${esc(f1t(t).name)}</a></td><td class="r mono">${nf(m.alpha, 2)}%</td>${['pow', 'hs', 'ls'].map(k => `<td>${bar(m.beta[k])}</td>`).join('')}<td class="r mono">${nf(F.teams[t], 2)}%</td></tr>`; }).join('')}</tbody></table>
-    <p class="note">Calcolato dal passo in qualifica (miglior giro) e in gara (mediana dei giri puliti). La seconda metà del ${LG.season - 1} pesa di più; ogni gara ${LG.season} pesa il doppio e fa contare sempre meno l'anno prima. I profili delle piste sono stime e si possono correggere.</p></div>`;
+    <p class="note">Calcolato dal passo in qualifica (miglior giro) e in gara (mediana dei giri puliti). Del ${LG.season - 1} conta solo la seconda metà (la prima è troppo vecchia); niente punti fanta, che includono penalità e ritiri e non dicono il passo vero; ogni gara ${LG.season} pesa il doppio e fa contare sempre meno l'anno prima. I profili delle piste sono stime e si possono correggere.</p></div>`;
   $('#prGp').onchange = () => { location.hash = '#/prestazioni/' + $('#prGp').value; };
 }
 
