@@ -305,11 +305,13 @@ function seasonValues(n) {
   }
   return out;
 }
+const futConf = k => 0.45 + 0.55 * Math.exp(-k / 7); // 1 a breve, scende verso 0,45 oltre ~20 gare
 // quanto "costa" usare c adesso: il valore del suo utilizzo futuro che si perde
 function shadowOf(c, n, SV) {
   const isT = c in LG.f1teams, lim = isT ? LG.rules.limT : LG.rules.limD, used = myTeam().use[c] || 0, U = lim - used - 1;
   const row = (isT ? SV.t : SV.d)[c] || {}, now = row[n] || 0;
-  const fut = Object.keys(row).map(Number).filter(g => g > n).map(g => ({ g, v: row[g] })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  // più la gara è lontana, meno ci fidiamo di chi andrà forte (aggiornamenti, salti di qualità): il valore futuro di un utilizzo si sconta
+  const fut = Object.keys(row).map(Number).filter(g => g > n).map(g => ({ g, v: row[g] * futConf(g - n) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
   if (U < 0) return { cost: 0, now, fut };
   const lost = fut[U];
   return { cost: lost ? lost.v : 0, at: lost ? lost.g : null, now, best: fut.slice(0, U + 1), fut };
@@ -368,7 +370,7 @@ function prosCons(r, i) {
   for (const t of new Set([LG.drivers[r.a].team, LG.drivers[r.b].team, r.t])) { const x = notes[t]; if (x) (x.fit < 0 ? pro : con).unshift(x.text); }
   // utilizzi: conviene usarlo adesso o tenerlo per dopo?
   for (const c of [r.a, r.b, r.t]) { const s = O.sh[c]; if (!s) continue;
-    if (s.cost * KAPPA >= 3 && s.at) con.push(`Usare ${nm(c)} qui costa ≈${nf(s.cost * KAPPA, 0)} punti di stagione: il suo utilizzo rende di più in ${LG.calendar[s.at - 1].name}`);
+    if (s.cost * KAPPA >= 3 && s.at) con.push(`Usare ${nm(c)} qui costa ≈${nf(s.cost * KAPPA, 0)} punti di stagione: il suo utilizzo rende di più in ${LG.calendar[s.at - 1].name} (stima scontata: più è lontana, meno è sicura)`);
     else if (s.now > 5 && s.cost === 0 && s.fut.length) pro.push(`${nm(c)}: questo è tra i suoi GP migliori rimasti, l'utilizzo è ben speso`); }
   return { pro: pro.slice(0, 5), con: con.slice(0, 6) };
 }
