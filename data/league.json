@@ -590,7 +590,27 @@
     }
   ],
   "devStart": "2027-03-01",
-  "lineups": {},
+  "lineups": {
+    "1": {
+      "9": {
+        "p1": "HAD",
+        "p2": "LIN",
+        "t": "FER",
+        "c1": 1,
+        "c2": 1,
+        "ct": 1,
+        "pu": 1,
+        "hidden": false,
+        "vals": {
+          "HAD": 22.9,
+          "LIN": 14.4,
+          "FER": 24.7
+        },
+        "cred": 62,
+        "at": "2026-12-14T13:37:05.513Z"
+      }
+    }
+  },
   "developments": [],
   "results": {},
   "demo": {
