@@ -1406,5 +1406,8 @@
       ],
       "note": "Dati ufficiali fantalion fino al Qatar; il file di Abu Dhabi non è ancora pubblicato. GP 4 e 5 non disputati."
     }
+  },
+  "prior": {
+    "FER": 0.25
   }
 }
